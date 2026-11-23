@@ -1,0 +1,29 @@
+# Local firmware inputs and extracted copies
+[Mm][Ii][Bb][Hh][Mm][Ii]*
+
+# Build output and generated files
+/dist/
+.build-*/
+*.class
+*.jar
+*.jxe
+*.zip
+*.log
+
+# Local Python environment and caches
+/.venv/
+/.cache/
+.firmware-cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local IDE files
+/.idea/
+/.vscode/
+*.iml
+
+# OS metadata
+desktop.ini
+.DS_Store
+Thumbs.db

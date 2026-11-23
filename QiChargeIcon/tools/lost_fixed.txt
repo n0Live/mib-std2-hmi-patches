@@ -1,0 +1,8 @@
+# class method-or-orphan  (restored manually in the shadow source)
+de/vw/mib/widgets/AbstractWidget invalidate()V                 # setInternalStateMask(48L, 48L)
+de/vw/mib/widgets/AbstractWidget is_enabled()Z                 # checkInternalStateMask(10L)
+de/vw/mib/widgets/AbstractWidget is_visible()Z                 # checkInternalStateMask(12L)
+de/vw/mib/widgets/AbstractWidget paint(Lde/vw/mib/graphics/Graphics3D;Lde/vw/mib/widgets/models/ViewModel;Lde/vw/mib/graphics/Rectangle;Lde/vw/mib/graphics/Rectangle;F)V   # setInternalStateMask(48L, 0L)
+de/vw/mib/widgets/AbstractWidget orphan=10
+de/vw/mib/widgets/AbstractWidget orphan=12
+de/vw/mib/widgets/AbstractWidget orphan=48
