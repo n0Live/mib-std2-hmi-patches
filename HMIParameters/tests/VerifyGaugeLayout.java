@@ -19,6 +19,7 @@ import de.vw.mib.widgets.FlowList;
 import de.vw.mib.widgets.ListItem;
 import de.vw.mib.widgets.TextArea;
 import de.vw.mib.widgets.controller.DefaultFlowListController;
+import de.vw.mib.widgets.interfaces.WidgetCloneFactory;
 import de.vw.mib.widgets.internal.ServiceManager;
 import de.vw.mib.widgets.models.FlowListModel;
 import de.vw.mib.widgets.models.ListItemModel;
@@ -161,13 +162,14 @@ public final class VerifyGaugeLayout {
         for (boolean sport : new boolean[] {true, false}) {
             SelectionFlow flow = new SelectionFlow(sport ? FlowListModel.OUTLINE_CARROUSEL : FlowListModel.OUTLINE_VERTICAL);
             flow.set_name("TubeTest");
-            flow.set_itemCount(3);
+            flow.set_itemCount(2); // FlowList exposes the enabled count, but the battery's absolute index is 2.
             flow.set_absSelectedIndex(0);
             DefaultFlowListController controller = new DefaultFlowListController();
             flow.setController(controller);
             String key = sport ? "TubeTest" : "CAR_MAIN_OFFROAD.TubeTest";
             choices.setProperty(key, Gauge.BATTERY.name);
             Object slot = slotConstructor.newInstance(uiConstructor.newInstance(null, sport), flow);
+            flow.setWidgetCloneFactory((WidgetCloneFactory) slot);
             activate.invoke(slot);
             long now = System.currentTimeMillis();
             fireSelection(controller, sport);
@@ -177,6 +179,13 @@ public final class VerifyGaugeLayout {
             refresh.invoke(slot, now + 1000);
             check(flow.get_absSelectedIndex() == 2, "did not restore saved gauge");
             check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "startup changed saved choice");
+            if (!sport) {
+                refresh.invoke(slot, now + 10000);
+                flow.set_absSelectedIndex(0);
+                fireSelection(controller, false);
+                check(flow.get_absSelectedIndex() == 2, "late stock setter reset the restored off-road gauge");
+                check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "late stock setter overwrote saved choice");
+            }
 
             flow.moveTo(0);
             fireSelection(controller, sport);
@@ -233,13 +242,12 @@ public final class VerifyGaugeLayout {
         public int getAbsIndexByEnabledIndex(int index) { return index == 1 ? 2 : index; }
         public int getEnabledIndexByAbsIndex(int index) { return index == 2 ? 1 : index == 0 ? 0 : -1; }
         public ListItemModel getItemMaster(int index) { return ready ? items[index] : null; }
-        public void set_absSelectedIndex(int index) { set_selectedIndex(getEnabledIndexByAbsIndex(index)); }
         public int getTargetSelectedIndex() { return targetIndex; }
         public void setTargetSelectedIndex(int index, int direction) { targetIndex = index; }
         protected void selectedIndexChanged(int previousIndex) { }
 
         void moveTo(int index) {
-            set_absSelectedIndex(index);
+            set_selectedIndex(getEnabledIndexByAbsIndex(index));
             setTargetSelectedIndex(getEnabledIndexByAbsIndex(index), 0);
         }
     }

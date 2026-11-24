@@ -145,7 +145,7 @@ def apply_gauge_layout(source, classes, firmware, common):
     layout_classes = work / "layout-classes"
     classpath = os.pathsep.join(map(str, (base_jar, firmware, common)))
     compile_sources(layout_src, layout_classes, classpath)
-    run_java_tool("java", "-cp", tools, "PatchGaugeLayout", base_jar, layout_classes)
+    run_java_tool("java", "-cp", tools, "PatchGaugeLayout", base_jar, layout_classes, firmware)
     shutil.copytree(layout_classes, classes, dirs_exist_ok=True)
 
 

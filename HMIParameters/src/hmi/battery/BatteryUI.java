@@ -119,6 +119,19 @@ public final class BatteryUI implements Runnable {
         }
     }
 
+    // FlowList applies this to absolute index writes from the stock view and layout.
+    // User scrolling uses the target selection and updates offroadChoice through its event.
+    public static int offroadSelection(FlowList flow, int requested) {
+        WidgetCloneFactory factory = flow.getWidgetCloneFactory();
+        if (requested < 0 || !(factory instanceof Slot))
+            return requested;
+        Slot slot = (Slot) factory;
+        if (!slot.listening || slot.offroadChoice == null)
+            return requested;
+        int saved = slot.findChoice(slot.offroadChoice);
+        return saved >= 0 ? saved : requested;
+    }
+
     public static void dispose(AbstractViewHandler h) {
         BatteryUI s = (BatteryUI) sessions.remove(h);
         if (s == null)
@@ -254,6 +267,7 @@ public final class BatteryUI implements Runnable {
         int mapping = -1;
         boolean listening;
         String pendingChoice;
+        String offroadChoice;
         long restoreFrom;
         long restoreUntil;
         Slot(FlowList f) {
@@ -478,6 +492,8 @@ public final class BatteryUI implements Runnable {
             pendingChoice = choices.getProperty(choiceKey());
             if (pendingChoice == null && !sport)
                 pendingChoice = choices.getProperty(owner.getName() + "." + flow.get_name());
+            if (!sport)
+                offroadChoice = pendingChoice;
             long now = System.currentTimeMillis();
             restoreFrom = now + 500;
             restoreUntil = now + 2000;
@@ -492,14 +508,9 @@ public final class BatteryUI implements Runnable {
             if (pendingChoice == null || now < restoreFrom)
                 return;
             // The active view can still be applying its stock selection or building the list LUT.
-            for (int i = 0; i < flow.get_itemCount(); i++) {
-                ListItemModel item = flow.getItemMaster(i);
-                if (item == null || !pendingChoice.equals(item.get_name()))
-                    continue;
+            int i = findChoice(pendingChoice);
+            if (i >= 0) {
                 int enabled = flow.getEnabledIndexByAbsIndex(i);
-                if (enabled < 0 || enabled >= flow.getEnabledItemCount()
-                        || flow.getAbsIndexByEnabledIndex(enabled) != i)
-                    break;
                 flow.disableAnimations();
                 try {
                     flow.set_absSelectedIndex(i);
@@ -513,12 +524,24 @@ public final class BatteryUI implements Runnable {
                     pendingChoice = null;
                     return;
                 }
-                break;
             }
             if (now >= restoreUntil) {
                 PatchLogger.PARAMETERS.warn("GAUGES CHOICE_UNAVAILABLE " + choiceKey() + " " + pendingChoice);
                 pendingChoice = null;
             }
+        }
+
+        int findChoice(String name) {
+            int enabledCount = flow.getEnabledItemCount();
+            for (int enabled = 0; enabled < enabledCount; enabled++) {
+                int index = flow.getAbsIndexByEnabledIndex(enabled);
+                if (index < 0)
+                    continue;
+                ListItemModel item = flow.getItemMaster(index);
+                if (item != null && name.equals(item.get_name()))
+                    return index;
+            }
+            return -1;
         }
 
         void deactivate() {
@@ -528,6 +551,7 @@ public final class BatteryUI implements Runnable {
                 listening = false;
             }
             pendingChoice = null;
+            offroadChoice = null;
         }
 
         void dispose(boolean alreadyDeinit) {
@@ -546,14 +570,24 @@ public final class BatteryUI implements Runnable {
             if (!listening || pendingChoice != null || !"selectionChanged".equals(name) || index < 0)
                 return;
             // The vertical outline reports an absolute index. Other outlines report an enabled index.
-            if (flow.get_outline() != FlowListModel.OUTLINE_VERTICAL)
+            if (flow.get_outline() != FlowListModel.OUTLINE_VERTICAL) {
                 index = index < flow.getEnabledItemCount() ? flow.getAbsIndexByEnabledIndex(index) : -1;
-            if (index < 0 || index >= flow.get_itemCount())
+            } else {
+                int enabled = 0;
+                while (enabled < flow.getEnabledItemCount() && flow.getAbsIndexByEnabledIndex(enabled) != index)
+                    enabled++;
+                if (enabled == flow.getEnabledItemCount())
+                    return;
+            }
+            if (index < 0)
                 return;
             ListItemModel m = flow.getItemMaster(index);
-            if (m != null && m.get_name() != null && rememberChoice(choiceKey(), m.get_name())) {
+            if (m == null || m.get_name() == null)
+                return;
+            if (!sport)
+                offroadChoice = m.get_name();
+            if (rememberChoice(choiceKey(), m.get_name()))
                 PatchLogger.PARAMETERS.info("GAUGES SELECT " + flow.get_name() + " " + m.get_name());
-            }
         }
 
         public void outListItemEventFired(String n, int a, int b, int c, int d, String s, long id) {
