@@ -13,8 +13,11 @@ import de.vw.mib.widgets.models.InstrumentsModel;
 import de.vw.mib.widgets.models.StaticImageModel;
 import de.vw.mib.widgets.models.TextAreaModel;
 import de.vw.mib.log4mib.internal.EmptyLoggerFactory;
+import de.vw.mib.datapool.ModelDatapool;
 import de.vw.mib.view.internal.AbstractViewHandler;
+import de.vw.mib.view.internal.AbstractWithServicesViewHandler;
 import de.vw.mib.view.internal.CloneData;
+import de.vw.mib.view.internal.ViewHandlerServices;
 import de.vw.mib.widgets.FlowList;
 import de.vw.mib.widgets.ListItem;
 import de.vw.mib.widgets.TextArea;
@@ -147,36 +150,64 @@ public final class VerifyGaugeLayout {
     }
 
     private static void checkSelections(Path file) throws Exception {
-        Constructor<BatteryUI> uiConstructor = BatteryUI.class.getDeclaredConstructor(AbstractViewHandler.class, boolean.class);
+        Constructor<BatteryUI> uiConstructor = BatteryUI.class.getDeclaredConstructor(
+                AbstractViewHandler.class, boolean.class, boolean.class);
         uiConstructor.setAccessible(true);
         Class<?> slotType = Class.forName("hmi.battery.BatteryUI$Slot");
-        Constructor<?> slotConstructor = slotType.getDeclaredConstructor(BatteryUI.class, FlowList.class);
+        Constructor<?> slotConstructor = slotType.getDeclaredConstructor(
+                BatteryUI.class, FlowList.class, ListItemModel.class, int.class);
         slotConstructor.setAccessible(true);
         Method activate = accessibleMethod(slotType, "activate");
-        Method refresh = accessibleMethod(slotType, "restoreChoice", long.class);
+        Method refresh = accessibleMethod(slotType, "refresh", long.class);
         Method save = accessibleMethod(BatteryUI.class, "saveChoices", boolean.class);
         Field storedChoices = BatteryUI.class.getDeclaredField("choices");
         storedChoices.setAccessible(true);
         Properties choices = (Properties) storedChoices.get(null);
 
-        for (boolean sport : new boolean[] {true, false}) {
+        check(BatteryUI.isDriveModeOffroad("skin name", "generated.de.vw.mib.car.view.internal.Pmfso"),
+                "drive mode popup handler");
+        check(!BatteryUI.isDriveModeOffroad("CAR_MAIN_OFFROAD", "generated.de.vw.mib.car.view.internal.Cmop"),
+                "menu Off-road must keep its existing keys");
+        BatteryUI popup = uiConstructor.newInstance(null, false, true);
+        Method findTemplate = accessibleMethod(BatteryUI.class, "findTemplate", FlowList.class);
+        FlowList popupFlow = new FlowList();
+        popupFlow.setWidgetCloneFactory((WidgetCloneFactory) slotConstructor.newInstance(popup, popupFlow, null, 0));
+        CloneData labelOnly = gauge("PopupListItem_Title");
+        ((ListItem) labelOnly.widgets[0]).setCloneData(labelOnly);
+        popupFlow.setChildren(new WidgetModel[] {labelOnly.widgets[0]});
+        check(findTemplate.invoke(popup, popupFlow) == null, "popup title is not an instrument template");
+        CloneData sample = gauge("PopupListItem_Temperature");
+        CloneData instrument = new CloneData(3, 1);
+        instrument.widgets[0] = sample.widgets[0];
+        instrument.widgets[1] = sample.widgets[1];
+        instrument.widgets[2] = (WidgetModel) proxy(InstrumentsModel.class, (p, m, a) -> null);
+        ((ListItem) instrument.widgets[0]).setCloneData(instrument);
+        popupFlow.setChildren(new WidgetModel[] {labelOnly.widgets[0], instrument.widgets[0]});
+        check(findTemplate.invoke(popup, popupFlow) == instrument.widgets[0], "popup template with alternate skin name");
+
+        AbstractViewHandler owner = new SelectionView();
+        for (int screen = 0; screen < 3; screen++) {
+            boolean sport = screen == 0;
+            boolean driveModeOffroad = screen == 2;
             SelectionFlow flow = new SelectionFlow(sport ? FlowListModel.OUTLINE_CARROUSEL : FlowListModel.OUTLINE_VERTICAL);
             flow.set_name("TubeTest");
+            flow.setChildren(new WidgetModel[0]);
             flow.set_itemCount(2); // FlowList exposes the enabled count, but the battery's absolute index is 2.
             flow.set_absSelectedIndex(0);
             DefaultFlowListController controller = new DefaultFlowListController();
             flow.setController(controller);
-            String key = sport ? "TubeTest" : "CAR_MAIN_OFFROAD.TubeTest";
+            String key = driveModeOffroad ? "FPA_OFFROAD.Tube1"
+                    : sport ? "TubeTest" : "CAR_MAIN_OFFROAD.TubeTest";
             choices.setProperty(key, Gauge.BATTERY.name);
-            Object slot = slotConstructor.newInstance(uiConstructor.newInstance(null, sport), flow);
+            Object slot = slotConstructor.newInstance(uiConstructor.newInstance(owner, sport, driveModeOffroad), flow, null, 0);
             flow.setWidgetCloneFactory((WidgetCloneFactory) slot);
             activate.invoke(slot);
             long now = System.currentTimeMillis();
             fireSelection(controller, sport);
-            refresh.invoke(slot, now + 750);
+            refresh.invoke(slot, now + (driveModeOffroad ? 0 : 750));
             check(flow.get_absSelectedIndex() == 0, "applied selection before the list was ready");
             flow.ready = true;
-            refresh.invoke(slot, now + 1000);
+            refresh.invoke(slot, now + (driveModeOffroad ? 1 : 1000));
             check(flow.get_absSelectedIndex() == 2, "did not restore saved gauge");
             check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "startup changed saved choice");
             if (!sport) {
@@ -193,6 +224,12 @@ public final class VerifyGaugeLayout {
             flow.moveTo(2);
             fireSelection(controller, sport);
             check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "selected the wrong item after skipping a disabled one");
+            String finalChoice = Gauge.BATTERY.name;
+            if (driveModeOffroad) {
+                flow.moveTo(0);
+                fireSelection(controller, false);
+                finalChoice = Gauge.TORQUE.name;
+            }
             save.invoke(null, false);
             Field saveAt = BatteryUI.class.getDeclaredField("choicesSaveAt");
             saveAt.setAccessible(true);
@@ -203,13 +240,14 @@ public final class VerifyGaugeLayout {
             try (java.io.InputStream input = Files.newInputStream(file)) {
                 written.load(input);
             }
-            check(Gauge.BATTERY.name.equals(written.getProperty(key)), "active-screen save did not reach disk");
+            check(finalChoice.equals(written.getProperty(key)), "active-screen save did not reach disk");
         }
         choices.clear();
         accessibleMethod(BatteryUI.class, "loadChoices").invoke(null);
         check(Gauge.BATTERY.name.equals(choices.getProperty("TubeTest")), "Sport selection did not reload");
         check(Gauge.BATTERY.name.equals(choices.getProperty("CAR_MAIN_OFFROAD.TubeTest")), "Off-road selection did not reload");
-        System.out.println("Sport and Off-road selection restoration and active-screen saving verified.");
+        check(Gauge.TORQUE.name.equals(choices.getProperty("FPA_OFFROAD.Tube1")), "drive mode popup selection did not reload");
+        System.out.println("Sport, Off-road and drive mode popup selections verified.");
     }
 
     private static Method accessibleMethod(Class<?> type, String name, Class<?>... arguments) throws Exception {
@@ -223,6 +261,19 @@ public final class VerifyGaugeLayout {
             controller.fire_selectionChanged();
         else
             controller.fireAbsSelectionChanged();
+    }
+
+    private static final class SelectionView extends AbstractWithServicesViewHandler {
+        SelectionView() {
+            ModelDatapool datapool = (ModelDatapool) proxy(ModelDatapool.class, (p, m, a) -> 0);
+            services = (ViewHandlerServices) proxy(ViewHandlerServices.class, (p, m, a) -> datapool);
+        }
+
+        public String getName() { return "CAR_MAIN_OFFROAD"; }
+        public void datapoolValueChanged(int propertyId) { }
+        protected int getInternalViewId() { return 0; }
+        protected short[][] getUITypes() { return new short[0][]; }
+        protected void initWidgets() { }
     }
 
     private static final class SelectionFlow extends FlowList {
@@ -358,14 +409,15 @@ public final class VerifyGaugeLayout {
     }
 
     private static void paintTorque(CloneData data) throws Exception {
-        Constructor<BatteryUI> ctor = BatteryUI.class.getDeclaredConstructor(AbstractViewHandler.class, boolean.class);
+        Constructor<BatteryUI> ctor = BatteryUI.class.getDeclaredConstructor(
+                AbstractViewHandler.class, boolean.class, boolean.class);
         ctor.setAccessible(true);
-        BatteryUI owner = ctor.newInstance(null, false);
+        BatteryUI owner = ctor.newInstance(null, false, false);
         Class<?> type = Class.forName("hmi.battery.BatteryUI$Slot");
-        Constructor<?> slotCtor = type.getDeclaredConstructor(BatteryUI.class, FlowList.class);
+        Constructor<?> slotCtor = type.getDeclaredConstructor(BatteryUI.class, FlowList.class, ListItemModel.class, int.class);
         slotCtor.setAccessible(true);
         FlowList flow = new FlowList();
-        Object slot = slotCtor.newInstance(owner, flow);
+        Object slot = slotCtor.newInstance(owner, flow, null, 0);
         Field owned = type.getDeclaredField("owned");
         owned.setAccessible(true);
         ((Vector) owned.get(slot)).addElement(data);

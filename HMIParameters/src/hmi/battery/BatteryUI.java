@@ -21,8 +21,9 @@ public final class BatteryUI implements Runnable {
     private static final File CHOICES_BACKUP = new File(CHOICES_FILE.getPath() + ".bak");
     private static boolean choicesLoaded;
     private static long choicesSaveAt;
-    private final AbstractViewHandler owner;
-    private final boolean sport;
+    final AbstractViewHandler owner;
+    final boolean sport;
+    private final boolean driveModeOffroad;
     private final Gauge[] gauges;
     private final String template;
     private final Vector slots = new Vector();
@@ -30,66 +31,104 @@ public final class BatteryUI implements Runnable {
     private boolean active;
     private boolean fallbackScaleReported;
     private final int[] signalState = new int[4];
-    private BatteryUI(AbstractViewHandler h, boolean sport) {
+    private BatteryUI(AbstractViewHandler h, boolean sport, boolean driveModeOffroad) {
         owner = h;
         this.sport = sport;
+        this.driveModeOffroad = driveModeOffroad;
         gauges = sport ? Gauge.SPORT : Gauge.OFFROAD;
         template = sport ? "ListItem_Power" : "ListItem_OilTemp";
     }
 
     public static void install(AbstractViewHandler h) {
         boolean sport = "CAR_SPORT_DISPLAY".equals(h.getName());
+        boolean driveModeOffroad = isDriveModeOffroad(h.getName(), h.getClass().getName());
         boolean offroad = (h.getName() != null && h.getName().startsWith("CAR_MAIN_OFFROAD"))
             || h.getClass().getName().endsWith(".Cmop");
-        if ((!sport && !offroad) || sessions.containsKey(h))
+        if ((!sport && !offroad && !driveModeOffroad) || sessions.containsKey(h))
             return;
-        BatteryUI s = new BatteryUI(h, sport);
+        BatteryUI s = new BatteryUI(h, sport, driveModeOffroad);
         try {
-            Vector flows = new Vector();
-            scan(h.getView(), flows);
-            if (flows.size() != 3)
-                throw new IllegalStateException("expected 3 tube lists");
-            // Validate every list before changing any of them.
-            for (int i = 0; i < flows.size(); i++)
-                s.validate((FlowList) flows.elementAt(i));
+            s.scan(h.getView());
+            if (s.slots.size() != 3)
+                throw new IllegalStateException("expected 3 tube lists, found " + s.slots.size());
             loadChoices();
             sessions.put(h, s);
-            for (int i = 0; i < flows.size(); i++) {
-                Slot slot = s.new Slot((FlowList) flows.elementAt(i));
-                s.slots.addElement(slot);
-                slot.install();
-            }
+            for (int i = 0; i < s.slots.size(); i++)
+                ((Slot) s.slots.elementAt(i)).install();
             PatchLogger.PARAMETERS.info("GAUGES INSTALLED " + s.gauges.length + " items per tube; view=" + h.getName());
         } catch (Throwable e) {
-            PatchLogger.PARAMETERS.error("GAUGES INSTALL_FAILED " + e);
+            PatchLogger.PARAMETERS.error("GAUGES INSTALL_FAILED view=" + h.getName() + " " + e);
             s.rollback();
             sessions.remove(h);
         }
     }
 
-    private static void scan(WidgetModel w, Vector result) {
-        if (w instanceof FlowList && w.get_name() != null && w.get_name().indexOf("Tube") >= 0)
-            result.addElement(w);
+    static boolean isDriveModeOffroad(String viewName, String handlerName) {
+        return "PO_MISC_FPA_SKODA_OFFROAD".equals(viewName) || handlerName.endsWith(".Pmfso");
+    }
+
+    private void scan(WidgetModel w) {
+        if (w instanceof FlowList) {
+            FlowList flow = (FlowList) w;
+            boolean namedTube = w.get_name() != null && w.get_name().indexOf("Tube") >= 0;
+            if (driveModeOffroad || namedTube) {
+                ListItemModel source = findTemplate(flow);
+                if (source != null)
+                    slots.addElement(new Slot(flow, source, slots.size()));
+                else if (!driveModeOffroad)
+                    throw new IllegalStateException("unexpected tube structure: " + flow.get_name());
+            }
+        }
         if (w instanceof ContainerModel) {
             WidgetModel[] c = ((ContainerModel) w).getChildren();
             if (c != null)
                 for (int i = 0; i < c.length; i++)
-                    scan(c[i], result);
+                    scan(c[i]);
         }
     }
 
-    private void validate(FlowList flow) {
+    private ListItemModel findTemplate(FlowList flow) {
+        if (flow.getWidgetCloneFactory() == null || flow.getChildren() == null)
+            return null;
         int count = 0;
-        boolean power = false;
+        ListItemModel preferred = null;
+        ListItemModel fallback = null;
         WidgetModel[] c = flow.getChildren();
-        for (int i = 0; i < c.length; i++)
+        for (int i = 0; i < c.length; i++) {
             if (c[i] instanceof ListItemModel) {
                 count++;
-                if (template.equals(c[i].get_name()))
-                    power = true;
+                ListItemModel item = (ListItemModel) c[i];
+                if (template.equals(item.get_name()))
+                    preferred = item;
+                else if (driveModeOffroad && fallback == null && isInstrumentTemplate(item))
+                    fallback = item;
             }
-        if (count != 5 || !power || flow.getWidgetCloneFactory() == null)
-            throw new IllegalStateException("unexpected tube structure: " + flow.get_name());
+        }
+        // The popup uses the same stock instrument IDs, but its skin can name the widgets differently.
+        if (!driveModeOffroad && count != 5)
+            return null;
+        return preferred != null ? preferred : fallback;
+    }
+
+    private static boolean isInstrumentTemplate(ListItemModel item) {
+        Object data = item.getCloneData();
+        if (!(data instanceof CloneData))
+            return false;
+        WidgetModel[] widgets = ((CloneData) data).widgets;
+        boolean instrument = false;
+        boolean value = false;
+        for (int i = 1; i < widgets.length; i++) {
+            if (widgets[i] instanceof InstrumentsModel)
+                instrument = true;
+            if (widgets[i] instanceof TextAreaModel && isValueLabel(widgets[i]))
+                value = true;
+        }
+        return instrument && value;
+    }
+
+    private static boolean isValueLabel(WidgetModel widget) {
+        String name = widget.get_name();
+        return "TextLabel_Value".equals(name) || "TextArea_Value".equals(name);
     }
 
     public static void activate(AbstractViewHandler h) {
@@ -101,6 +140,8 @@ public final class BatteryUI implements Runnable {
             for (int i = 0; i < s.slots.size(); i++)
                 ((Slot) s.slots.elementAt(i)).activate();
             s.run();
+            if (!s.active)
+                return;
             s.timer = ServiceManager.timerManager.createTimer(
                 "HMI Battery UI", 250, true, s, ServiceManager.eventDispatcher);
             s.timer.start();
@@ -177,7 +218,7 @@ public final class BatteryUI implements Runnable {
                 ((Slot) slots.elementAt(i)).refresh(now);
             saveChoices(false);
         } catch (Throwable e) {
-            PatchLogger.PARAMETERS.error("GAUGES UPDATE_FAILED " + e);
+            PatchLogger.PARAMETERS.error("GAUGES UPDATE_FAILED view=" + owner.getName() + " " + e);
             stop();
         }
     }
@@ -262,7 +303,9 @@ public final class BatteryUI implements Runnable {
         final WidgetCloneFactory factory;
         final ListItemTransfer transfer;
         final Vector owned = new Vector();
-        ListItemModel source;
+        final ListItemModel source;
+        final int position;
+        boolean installed;
         final Vector masters = new Vector();
         int mapping = -1;
         boolean listening;
@@ -270,8 +313,10 @@ public final class BatteryUI implements Runnable {
         String offroadChoice;
         long restoreFrom;
         long restoreUntil;
-        Slot(FlowList f) {
+        Slot(FlowList f, ListItemModel source, int position) {
             flow = f;
+            this.source = source;
+            this.position = position;
             originalChildren = f.getChildren();
             factory = f.getWidgetCloneFactory();
             transfer = f.getListItemTransfer();
@@ -280,10 +325,7 @@ public final class BatteryUI implements Runnable {
         // Keep the generated widget factory for stock entries. The added entries
         // use separate clone data so stock scripts cannot overwrite their readings.
         void install() {
-            for (int i = 0; i < originalChildren.length; i++) {
-                if (template.equals(originalChildren[i].get_name()))
-                    source = (ListItemModel) originalChildren[i];
-            }
+            installed = true;
             WidgetModel[] children = new WidgetModel[originalChildren.length + gauges.length];
             System.arraycopy(originalChildren, 0, children, 0, originalChildren.length);
             for (int i = 0; i < gauges.length; i++) {
@@ -339,11 +381,6 @@ public final class BatteryUI implements Runnable {
                     (ListItem) item, spec.icon(spec == Gauge.GEARBOX && owner.hmiUsesFahrenheit()), master);
             paint(data, System.currentTimeMillis());
             return item;
-        }
-
-        boolean isValueLabel(WidgetModel widget) {
-            String name = widget.get_name();
-            return "TextLabel_Value".equals(name) || "TextArea_Value".equals(name);
         }
 
         void configureScale(InstrumentsModel gauge, Gauge spec) {
@@ -483,6 +520,8 @@ public final class BatteryUI implements Runnable {
         }
 
         String choiceKey() {
+            if (driveModeOffroad)
+                return "FPA_OFFROAD.Tube" + (position + 1);
             return sport ? flow.get_name() : "CAR_MAIN_OFFROAD." + flow.get_name();
         }
 
@@ -490,12 +529,12 @@ public final class BatteryUI implements Runnable {
             // Stock ASL settings accept only the stock selection IDs.
             // Save the selected widget name separately so the new entries persist.
             pendingChoice = choices.getProperty(choiceKey());
-            if (pendingChoice == null && !sport)
+            if (pendingChoice == null && !sport && !driveModeOffroad)
                 pendingChoice = choices.getProperty(owner.getName() + "." + flow.get_name());
             if (!sport)
                 offroadChoice = pendingChoice;
             long now = System.currentTimeMillis();
-            restoreFrom = now + 500;
+            restoreFrom = driveModeOffroad ? now : now + 500;
             restoreUntil = now + 2000;
             mapping = flow.getController().getOutEventMapping("selectionChanged");
             flow.getController().setOutEventMapping("selectionChanged", -1);
@@ -555,6 +594,8 @@ public final class BatteryUI implements Runnable {
         }
 
         void dispose(boolean alreadyDeinit) {
+            if (!installed)
+                return;
             deactivate();
             flow.setChildren(originalChildren);
             flow.setWidgetCloneFactory(factory);

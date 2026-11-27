@@ -156,8 +156,7 @@ public final class PatchGaugeLayout implements Opcodes {
                 }
                 InsnList textArgs = new InsnList();
                 textArgs.add(new VarInsnNode(ALOAD, 10));
-                addOwner(textArgs);
-                textArgs.add(new MethodInsnNode(INVOKESTATIC, UI, "access$300", "(L" + UI + ";)Z", false));
+                addSessionField(textArgs, "sport", "Z");
                 textArgs.add(new VarInsnNode(LLOAD, 2));
                 method.instructions.insertBefore(call, textArgs);
                 method.instructions.set(call, new MethodInsnNode(INVOKESTATIC, PRESENTATION, "text",
@@ -173,24 +172,21 @@ public final class PatchGaugeLayout implements Opcodes {
         patch.add(new VarInsnNode(ALOAD, 0));
         patch.add(new FieldInsnNode(GETFIELD, SLOT, "originalChildren",
                 "[Lde/vw/mib/widgets/models/WidgetModel;"));
-        addOwner(patch);
-        patch.add(new MethodInsnNode(INVOKESTATIC, UI, "access$200",
-                "(L" + UI + ";)Lde/vw/mib/view/internal/AbstractViewHandler;", false));
+        addSessionField(patch, "owner", "Lde/vw/mib/view/internal/AbstractViewHandler;");
         patch.add(new MethodInsnNode(INVOKESTATIC, "hmi/battery/StockTemperatures", "refresh",
                 "([Lde/vw/mib/widgets/models/WidgetModel;Lde/vw/mib/view/internal/AbstractViewHandler;)V", false));
         method.instructions.insert(patch);
     }
 
-    private static void addOwner(InsnList code) {
+    private static void addSessionField(InsnList code, String field, String descriptor) {
         code.add(new VarInsnNode(ALOAD, 0));
         code.add(new FieldInsnNode(GETFIELD, SLOT, "this$0", "L" + UI + ";"));
+        code.add(new FieldInsnNode(GETFIELD, UI, field, descriptor));
     }
 
     private static InsnList skipSport(LabelNode label) {
         InsnList code = new InsnList();
-        code.add(new VarInsnNode(ALOAD, 0));
-        code.add(new FieldInsnNode(GETFIELD, SLOT, "this$0", "L" + UI + ";"));
-        code.add(new MethodInsnNode(INVOKESTATIC, UI, "access$300", "(L" + UI + ";)Z", false));
+        addSessionField(code, "sport", "Z");
         code.add(new JumpInsnNode(IFNE, label));
         return code;
     }
