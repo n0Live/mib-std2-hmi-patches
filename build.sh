@@ -29,6 +29,16 @@ container_args+=("$@")
 cd -- "$(dirname -- "$0")"
 image=mib-std2-hmi-patches-build
 
+command -v docker >/dev/null || { echo 'Docker is required.' >&2; exit 1; }
+if ! docker_os=$(docker info --format '{{.OSType}}' 2>/dev/null); then
+    echo 'The Docker engine is unavailable. Start it, then try again.' >&2
+    exit 1
+fi
+if [[ $docker_os != linux ]]; then
+    echo 'The Docker engine must use Linux containers.' >&2
+    exit 1
+fi
+
 echo 'Preparing Docker build image...'
 docker build -t "$image" -f docker/Dockerfile .
 user=()

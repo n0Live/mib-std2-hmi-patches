@@ -27,6 +27,23 @@ if ($JdkHome) {
         $env:JAVA_HOME = $previousJavaHome
     }
 } else {
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        $dockerBin = Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin'
+        if (-not (Test-Path -LiteralPath (Join-Path $dockerBin 'docker.exe') -PathType Leaf)) {
+            throw 'Docker is required. Install Docker Desktop, then try again.'
+        }
+        $env:Path += ";$dockerBin"
+    }
+    $dockerOs = & {
+        $ErrorActionPreference = 'Continue'
+        $PSNativeCommandUseErrorActionPreference = $false
+        $os = & docker info --format '{{.OSType}}' 2>$null
+        if ($LASTEXITCODE -eq 0) { $os }
+    }
+    if (-not $dockerOs) {
+        throw 'The Docker engine is unavailable. Start Docker Desktop, then try again.'
+    }
+    if ($dockerOs -ne 'linux') { throw 'Switch Docker Desktop to Linux containers.' }
     Write-Host 'Preparing Docker build image...'
     & docker build -t mib-std2-hmi-patches-build -f (Join-Path $PSScriptRoot 'docker\Dockerfile') $PSScriptRoot
     if ($LASTEXITCODE -ne 0) { throw 'Docker image build failed' }
