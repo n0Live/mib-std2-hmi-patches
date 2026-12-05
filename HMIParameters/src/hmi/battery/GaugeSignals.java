@@ -1,6 +1,7 @@
 package hmi.battery;
 
 import org.dsi.ifc.global.CarViewOption;
+import hmi.parameters.ReadingHold;
 
 public final class GaugeSignals {
     private static final int[] values = new int[4];
@@ -23,6 +24,12 @@ public final class GaugeSignals {
     // DSI callbacks update the sample; the UI reads it on its timer thread.
     static synchronized int read(int index, long now) {
         long age = now - updated[index];
-        return available[index] && updated[index] != 0 && age >= 0 && age <= 5000 ? values[index] : -1;
+        return available[index] && updated[index] != 0 && age >= 0 && age < ReadingHold.DURATION_MS
+                ? values[index] : -1;
+    }
+
+    static synchronized double held(int index, ReadingHold hold, long now) {
+        return hold.value(0, available[index] && updated[index] != 0 ? values[index] : Double.NaN,
+                updated[index], now);
     }
 }
