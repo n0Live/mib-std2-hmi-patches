@@ -3,6 +3,7 @@
 
 # Build output and generated files
 /dist/
+/research/
 .build-*/
 *.class
 *.jar

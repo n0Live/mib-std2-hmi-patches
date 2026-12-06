@@ -4,6 +4,7 @@ import argparse
 from collections import deque
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -14,11 +15,13 @@ from zipfile import BadZipFile, ZipFile
 
 
 ROOT = Path(__file__).resolve().parent
+CACHE = ROOT / ".cache"
 PROJECTS = {
     "parameters": "HMIParameters",
     "wheel-heat": "WheelHeatMemory",
     "speed-warning": "SpeedWarnFix",
     "qi-charge": "QiChargeIcon",
+    "awd": "AWDOffroad",
 }
 SUPPORTED_JXE_SHA256 = "19b8d29b9bdd650ae02dbd077a749dea3bc355deea887c0e4fc8c216895aa63d"
 SUPPORTED_JAR_CONTENT = {
@@ -84,6 +87,8 @@ def build_project(project, firmware, work, common):
     print(f"Building {project}", flush=True)
     if project == "HMIParameters":
         build_parameters(source, classes, firmware, common)
+    elif project == "AWDOffroad":
+        build_awd_offroad(source, classes, firmware, common)
     elif project == "QiChargeIcon":
         # Keep per-class JAR reads and writes off Docker's project bind mount.
         with TemporaryDirectory(prefix="mib-qi-classpath-") as temporary:
@@ -173,6 +178,7 @@ def run_jar_check(*args):
         if result.stdout:
             print(result.stdout.rstrip(), file=sys.stderr, flush=True)
         result.check_returncode()
+    return result.stdout
 
 
 def verify_wheel_jar(jar, firmware, work):
@@ -210,6 +216,19 @@ def verify_gauge_jar(jar, firmware, work):
     run_jar_check("-ea", "-Xverify:all", "-Djava.awt.headless=true", f"-Xbootclasspath/p:{boot_path}",
                   "-cp", tests, "hmi.battery.VerifyGaugeLayout", jar, "with-providers")
     print(f"{jar.name}: HMIParameters checks passed", flush=True)
+
+
+def verify_awd_integration(parameters, firmware, work, addon=None):
+    tests = work / (parameters.stem + "-awd-integration-tests")
+    tests.mkdir()
+    test_source = ROOT / "HMIParameters" / "tests" / "VerifyGaugeLayout.java"
+    jars = (addon, parameters, firmware) if addon else (parameters, firmware)
+    classpath = os.pathsep.join(map(str, jars))
+    run_java_tool("javac", "-encoding", "UTF-8", "-cp", classpath, "-d", tests, test_source)
+    boot_path = os.pathsep.join((str(tests), classpath))
+    run_jar_check("-ea", "-Xverify:all", "-Djava.awt.headless=true", f"-Xbootclasspath/p:{boot_path}",
+                  "-cp", tests, "hmi.battery.VerifyGaugeLayout", parameters, "with-addon")
+    print(f"{parameters.name}: AWD instruments and persisted selections checked", flush=True)
 
 
 def hash_stream(stream):
@@ -291,7 +310,7 @@ def prepare_firmware(firmware, work, cache):
         if not cached_jar.is_file():
             raise
         validate_firmware_jar(cached_jar)
-    print("MIBHMI.jar saved in dist/.firmware-cache", flush=True)
+    print(f"MIBHMI.jar saved in {cache.relative_to(ROOT)}", flush=True)
     return cached_jar
 
 
@@ -303,9 +322,10 @@ def build(selection, firmware):
 
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    with TemporaryDirectory(prefix=".build-", dir=dist) as temporary:
+    CACHE.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix=".build-", dir=CACHE) as temporary:
         work = Path(temporary)
-        firmware = prepare_firmware(firmware, work, dist / ".firmware-cache")
+        firmware = prepare_firmware(firmware, work, CACHE / "firmware")
         common = work / "common"
         compile_sources(ROOT / "common" / "src", common, "")
         entries = {p.relative_to(common).as_posix() for p in common.rglob("*.class")}
@@ -330,8 +350,15 @@ def build(selection, firmware):
                     raise ValueError(f"{jar.name} contains a corrupt entry: {bad_entry}")
             if project in ("WheelHeatMemory", "MIBStd2HMIPatches"):
                 verify_wheel_jar(jar, firmware, work)
-            if project in ("HMIParameters", "MIBStd2HMIPatches"):
+            if project == "HMIParameters":
                 verify_gauge_jar(jar, firmware, work)
+            if project == "AWDOffroad":
+                verify_awd_jar(jar, firmware, work)
+            if project == "MIBStd2HMIPatches":
+                verify_awd_integration(jar, firmware, work)
+
+        if "HMIParameters" in outputs and "AWDOffroad" in outputs:
+            verify_awd_integration(work / "HMIParameters.jar", firmware, work, work / "AWDOffroad.jar")
 
         for project in outputs:
             filename = f"{project}.jar"
@@ -339,10 +366,59 @@ def build(selection, firmware):
             print(f"dist/{filename}")
 
 
+def build_awd_offroad(source, classes, firmware, common):
+    resource = source / "resources" / "hmi" / "awd" / "native" / "awd-receiver"
+    audit = json.loads(resource.with_suffix(".manifest.json").read_text(encoding="utf-8"))
+    binary = resource.read_bytes()
+    if len(binary) != audit["bytes"] or hashlib.sha256(binary).hexdigest() != audit["sha256"]:
+        raise ValueError("Embedded native receiver differs from the audited build")
+    api_sources = ROOT / "HMIParameters" / "src" / "hmi" / "parameters"
+    api = classes.parent / "instrument-api"
+    api.mkdir(parents=True)
+    run_java_tool("javac", "-source", "1.3", "-target", "1.3", "-nowarn", "-cp", firmware,
+                  "-d", api, api_sources / "Instrument.java", api_sources / "InstrumentProvider.java",
+                  api_sources / "ReadingHold.java")
+    compile_sources(source / "src", classes, os.pathsep.join(map(str, (api, firmware, common))))
+    tools = classes.parent / "tools"
+    tools.mkdir()
+    run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
+                  source / "tools" / "PatchBoot.java", source / "tests" / "VerifyBoot.java",
+                  source / "tools" / "PrepareDrivetrain.java")
+    run_java_tool("java", "-Djava.awt.headless=true", "-cp", tools, "PrepareDrivetrain",
+                  source / "artwork" / "drivetrain-body.png", source / "artwork" / "front-wheel.png",
+                  classes / "hmi" / "awd")
+    run_java_tool("java", "-cp", tools, "PatchBoot", firmware, classes)
+
+
+def verify_awd_jar(jar, firmware, work):
+    source = ROOT / "AWDOffroad"
+    project_work = work / source.name
+    tools = project_work / "tools"
+    api = project_work / "instrument-api"
+    with ZipFile(jar) as archive, ZipFile(firmware) as stock:
+        entries = {name for name in archive.namelist() if name.endswith(".class")}
+        overrides = entries.intersection(stock.namelist())
+        if overrides != {"de/vw/mib/MIBMain.class"}:
+            raise ValueError(f"Unexpected firmware overrides: {sorted(overrides)}")
+    tests = work / "awd-tests"
+    tests.mkdir()
+    display_cp = os.pathsep.join(map(str, (jar, api, firmware)))
+    run_java_tool("javac", "-encoding", "UTF-8", "-cp", display_cp, "-d", tests,
+                  source / "tests" / "VerifyOffroad.java", source / "tests" / "VerifyReceiverService.java")
+    run_jar_check("-Xverify:all", "-cp", os.pathsep.join((str(tests), display_cp)), "hmi.awd.VerifyOffroad")
+    lifecycle_cp = os.pathsep.join(map(str, (tests, jar)))
+    for level in ("INFO", "DEBUG"):
+        run_jar_check("-Xverify:all", f"-Dhmi.log.level={level}", "-cp", lifecycle_cp,
+                      "hmi.awd.VerifyReceiverService", work)
+    run_jar_check("-Xverify:all", "-cp", os.pathsep.join(map(str, (tools, jar, firmware))),
+                  "VerifyBoot", firmware, jar)
+    print(f"{jar.name}: receiver startup, logging and instruments checked", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     choices = ["all", *PROJECTS]
-    parser.add_argument("firmware", type=Path, nargs="?", help="MIBHMI.jar or MIBHMI.jxe (default: project root)")
+    parser.add_argument("firmware", type=Path, nargs="?", help="MIBHMI.jar or MIBHMI.jxe")
     parser.add_argument("project", nargs="?", choices=choices, help="Skip the menu")
     parser.add_argument("--project", choices=choices, dest="selected_project", help="Skip the menu")
     args = parser.parse_args()
@@ -350,10 +426,10 @@ def main():
         parser.error("Select a project once")
     firmware = args.firmware
     if firmware is None:
-        firmware = next((ROOT / name for name in ("MIBHMI.jar", "MIBHMI.jxe")
-                         if (ROOT / name).is_file()), None)
+        firmware = next((directory / name for directory in (ROOT, ROOT / "research" / "firmware")
+                         for name in ("MIBHMI.jar", "MIBHMI.jxe") if (directory / name).is_file()), None)
         if firmware is None:
-            parser.error("Place MIBHMI.jar or MIBHMI.jxe in the project root, or pass its path")
+            parser.error("Place MIBHMI.jar or MIBHMI.jxe in the project root or research/firmware, or pass its path")
     firmware = firmware.resolve()
     if not firmware.is_file() or firmware.suffix.lower() not in (".jar", ".jxe"):
         parser.error(f"Expected an existing MIBHMI.jar or MIBHMI.jxe: {firmware}")
