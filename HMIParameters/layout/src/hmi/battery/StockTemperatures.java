@@ -9,10 +9,10 @@ import de.vw.mib.widgets.models.WidgetModel;
 import java.util.List;
 import java.util.Locale;
 
-final class StockTemperatures {
+public final class StockTemperatures {
     private StockTemperatures() {}
 
-    static void refresh(WidgetModel[] masters, AbstractViewHandler owner) {
+    public static void refresh(WidgetModel[] masters, AbstractViewHandler owner) {
         refresh(masters, owner.hmiUsesFahrenheit());
     }
 

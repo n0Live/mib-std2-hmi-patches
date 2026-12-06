@@ -265,7 +265,7 @@ public abstract class AbstractViewHandler implements CommonViewHandler, WidgetCl
             this.registerListItemControlOnInit();
             this.attachListControls(bl);
             this.getView().setViewEventDispatcher(this.appServices.getViewEventDispatcher());
-            hmi.battery.BatteryUI.install(this);
+            hmi.parameters.InstrumentPanel.install(this);
             this.getView().init();
             this.performInitialUpdateForExternalLists();
             this.registerWidgetPropertyListener(CD0);
@@ -334,7 +334,7 @@ public abstract class AbstractViewHandler implements CommonViewHandler, WidgetCl
             this.registerI18nListener();
             this.registerOutEvents();
             this.getView().activate();
-            hmi.battery.BatteryUI.activate(this);
+            hmi.parameters.InstrumentPanel.activate(this);
         } catch (RuntimeException runtimeException) {
             this.fatalError(runtimeException);
             throw runtimeException;
@@ -439,7 +439,7 @@ public abstract class AbstractViewHandler implements CommonViewHandler, WidgetCl
 
     public final void deactivate() {
         try {
-            hmi.battery.BatteryUI.deactivate(this);
+            hmi.parameters.InstrumentPanel.deactivate(this);
             this.getView().deActivate();
             this.deregisterOutEvents();
             this.deregisterI18nListener();
@@ -462,7 +462,7 @@ public abstract class AbstractViewHandler implements CommonViewHandler, WidgetCl
     public final void deinit() {
         try {
             this.getView().deInit();
-            hmi.battery.BatteryUI.dispose(this);
+            hmi.parameters.InstrumentPanel.dispose(this);
             this.getView().setViewEventDispatcher(null);
             this.animationTriggers.deregisterDpPropertyTriggers();
             this.deregisterListItemControlOnDeinit();
@@ -579,14 +579,14 @@ public abstract class AbstractViewHandler implements CommonViewHandler, WidgetCl
         return this.services.getModelDatapool().getInteger(51347) == 1;
     }
 
-    public final CloneData hmiBatteryClone(ListItemModel source) {
+    public final CloneData hmiInstrumentClone(ListItemModel source) {
         CloneData data = this.cloneCloneData(((CloneData) source.getCloneData()).master);
         this.deregisterWidgetPropertyListener(data);
         CloneData.remove(data.master, data);
         return data;
     }
 
-    public final void hmiBatteryDestroy(CloneData data, boolean alreadyDeinitialized) {
+    public final void hmiInstrumentDestroy(CloneData data, boolean alreadyDeinitialized) {
         if (!alreadyDeinitialized)
             this.deinitCloneData(data);
         this.services.getWidgetTreeBuilder().destroyWidgetTree(this.getInternalViewId(), data, this.uiTypes);

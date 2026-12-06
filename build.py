@@ -82,7 +82,9 @@ def build_project(project, firmware, work, common):
     source = ROOT / project
     classes = work / project / "classes"
     print(f"Building {project}", flush=True)
-    if project == "QiChargeIcon":
+    if project == "HMIParameters":
+        build_parameters(source, classes, firmware, common)
+    elif project == "QiChargeIcon":
         # Keep per-class JAR reads and writes off Docker's project bind mount.
         with TemporaryDirectory(prefix="mib-qi-classpath-") as temporary:
             tools = Path(temporary)
@@ -125,28 +127,22 @@ def build_project(project, firmware, work, common):
                 raise ValueError(f"{project} resource collides with a build output: {resource}")
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(resource, destination)
-    if project == "HMIParameters":
-        apply_gauge_layout(source, classes, firmware, common)
     return classes
 
 
-def apply_gauge_layout(source, classes, firmware, common):
+def build_parameters(source, classes, firmware, common):
     work = classes.parent
-    base_jar = work / "base.jar"
-    run_java_tool("jar", "cf", base_jar, "-C", classes, ".")
     tools = work / "tools"
-    tools.mkdir()
+    tools.mkdir(parents=True)
     run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
                   source / "tools" / "EmbedIcons.java", source / "tools" / "PatchGaugeLayout.java")
-    layout_src = work / "layout-src"
-    shutil.copytree(source / "layout" / "src", layout_src)
-    run_java_tool("java", "-Djava.awt.headless=true", "-cp", tools, "EmbedIcons", base_jar,
-                  layout_src / "hmi" / "battery" / "EmbeddedIcons.java")
-    layout_classes = work / "layout-classes"
-    classpath = os.pathsep.join(map(str, (base_jar, firmware, common)))
-    compile_sources(layout_src, layout_classes, classpath)
-    run_java_tool("java", "-cp", tools, "PatchGaugeLayout", base_jar, layout_classes, firmware)
-    shutil.copytree(layout_classes, classes, dirs_exist_ok=True)
+    sources = work / "generated-src"
+    shutil.copytree(source / "src", sources)
+    shutil.copytree(source / "layout" / "src", sources, dirs_exist_ok=True)
+    run_java_tool("java", "-Djava.awt.headless=true", "-cp", tools, "EmbedIcons",
+                  source / "resources" / "hmi" / "gauges", sources / "hmi" / "battery" / "EmbeddedIcons.java")
+    compile_sources(sources, classes, os.pathsep.join(map(str, (firmware, common))))
+    run_java_tool("java", "-cp", tools, "PatchGaugeLayout", firmware, classes)
 
 
 def check_outputs(outputs):
@@ -202,6 +198,17 @@ def verify_gauge_jar(jar, firmware, work):
     test_classpath = os.pathsep.join((str(tests), classpath))
     run_jar_check("-ea", "-Xverify:all", "-Djava.awt.headless=true",
                   "-cp", test_classpath, "hmi.battery.VerifyGaugeLayout", jar)
+    descriptor = "META-INF/services/hmi.parameters.InstrumentProvider"
+    provider = "hmi.battery.VerifyGaugeLayout$"
+    sport = work / "test-sport-provider.jar"
+    offroad = work / "test-offroad-provider.jar"
+    with ZipFile(sport, "w") as fixture:
+        fixture.writestr(descriptor, f"# Test providers\nmissing.Provider\n{provider}SportProvider # Sport\n")
+    with ZipFile(offroad, "w") as fixture:
+        fixture.writestr(descriptor, f"{provider}SportProvider\n{provider}OffroadProvider\n")
+    boot_path = os.pathsep.join((str(tests), str(sport), str(offroad), classpath))
+    run_jar_check("-ea", "-Xverify:all", "-Djava.awt.headless=true", f"-Xbootclasspath/p:{boot_path}",
+                  "-cp", tests, "hmi.battery.VerifyGaugeLayout", jar, "with-providers")
     print(f"{jar.name}: HMIParameters checks passed", flush=True)
 
 

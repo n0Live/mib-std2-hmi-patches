@@ -1,4 +1,5 @@
 package hmi.battery;
+import hmi.parameters.ReadingHold;
 /** Thread-safe snapshot. No GUI work on DSI callback threads. */
 public final class BatteryState {
     private static float voltage;
@@ -15,7 +16,12 @@ public final class BatteryState {
     }
 
     public static synchronized int hundredths(long now) {
-        return available && valid && now >= updated && now - updated <= 5000 ? Math.round(voltage * 100) : -1;
+        return available && valid && now >= updated && now - updated < ReadingHold.DURATION_MS
+                ? Math.round(voltage * 100) : -1;
+    }
+
+    static synchronized double heldHundredths(ReadingHold hold, long now) {
+        return hold.value(0, available && valid ? Math.round(voltage * 100) : Double.NaN, updated, now);
     }
 
     public static String text(int v) {
