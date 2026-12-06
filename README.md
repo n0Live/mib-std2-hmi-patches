@@ -6,10 +6,11 @@
 | [WheelHeatMemory](WheelHeatMemory/) | Saves and restores steering wheel heating levels per driver profile and handles profile resets and copies. |
 | [SpeedWarnFix](SpeedWarnFix/) | Restores the instrument cluster's speed warning menu item when the cluster disables it after waking or switching driver profiles. |
 | [QiChargeIcon](QiChargeIcon/) | Restores the wireless charging icon in the HMI status bar on vehicles coded for a Qi charger. |
+| [AWDOffroad](AWDOffroad/) | Adds wheel speeds, the AWD clutch command, and a horizon with calculated grade and roll to both Off-road screens. The embedded J5 receiver starts automatically. |
 
 ## Build with Docker
 
-Place the firmware's `MIBHMI.jxe` or a correctly converted `MIBHMI.jar` in the project root. If both are present, the build uses the JAR. The menu lets you build one patch or all four.
+Place the firmware's `MIBHMI.jxe` or a correctly converted `MIBHMI.jar` in `research/firmware/`, or pass the firmware path to the build. The project root is also searched for firmware. The menu builds an individual patch or all five.
 
 On Windows, run in PowerShell:
 
@@ -28,7 +29,7 @@ bash build.sh /path/to/MIBHMI.jxe all
 bash build.sh /path/to/MIBHMI.jar speed-warning
 ```
 
-Project options are `parameters`, `wheel-heat`, `speed-warning`, `qi-charge`, and `all`.
+Project options are `parameters`, `wheel-heat`, `speed-warning`, `qi-charge`, `awd`, and `all`.
 
 ## Build without Docker
 
@@ -53,11 +54,13 @@ In PowerShell, you can also specify the tool locations directly:
 
 These patches target the reference MST2 firmware. The build checks the JXE checksum or the JAR contents before compiling. It converts JXE input with the corrected [jxe2jar converter](tools/jxe2jar/NOTICE.md) from mib-std2-kombibridge. Existing JAR input must already contain correctly converted constants.
 
-On the first JXE build, the console shows the class count and percentage for reading ROM classes, analyzing metadata, and writing the JAR. The build saves the verified firmware JAR in `dist/.firmware-cache/`. Subsequent builds with the same JXE and converter reuse it, including builds run through Docker. A converter change selects a fresh cache entry. Delete `dist/.firmware-cache/` to clear all cached firmware conversions.
+On the first JXE build, the console shows progress as the converter processes the firmware. The build caches the verified JAR in `.cache/firmware/` and reuses it for the same JXE and converter. Git ignores the build cache and local `research/` folder.
 
 The build checks for duplicate classes and resources, Java 1.3 class files (version 47.0), and archive integrity. HMIParameters and WheelHeatMemory also run host tests with JVM verification enabled.
 
-Output goes to `dist/`. The `all` option produces four individual JARs and `MIBStd2HMIPatches.jar`. Each JAR contains one copy of the logger compiled from [the shared source](common/src/hmi/patches/log/PatchLogger.java).
+Output goes to `dist/`. The `all` option produces five individual JARs and `MIBStd2HMIPatches.jar`. Each JAR contains one copy of the logger compiled from [the shared source](common/src/hmi/patches/log/PatchLogger.java).
+
+For an individual AWD installation, use `AWDOffroad.jar` and `HMIParameters.jar` from the same build. The combined JAR contains both. See the [AWDOffroad installation guide](AWDOffroad/README.md) when upgrading from the diagnostic patch.
 
 ## Installation
 
@@ -90,7 +93,7 @@ Each line has a project tag and level such as `[SpeedWarnFix][INFO]`. HMI stdout
 In DEBUG, the logger also records a timestamped trace from all patches in `/dev/shmem/hmi-patches.log`. High-frequency DSI details go to the file only. The logger writes asynchronously and rotates at about 4 MiB, keeping one previous file with a `.1` suffix. The files are in RAM and are lost on reboot.
 
 ```sh
-sloginfo | grep -E 'HMIParameters|WheelHeatMemory|SpeedWarnFix|QiChargeIcon'
+sloginfo | grep -E 'HMIParameters|WheelHeatMemory|SpeedWarnFix|QiChargeIcon|AWDOffroad'
 tail -f /dev/shmem/hmi-patches.log
 ```
 

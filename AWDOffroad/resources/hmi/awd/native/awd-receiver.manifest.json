@@ -1,0 +1,41 @@
+{
+  "file": ".cache/awd-receiver/awd-receiver",
+  "sha256": "a5089269d7fb7fd4324066efbea1ab1f721da8a0c84218d90a48985bca82e7da",
+  "bytes": 27944,
+  "architecture": "ARMv7 little endian, soft float",
+  "interpreter": "/usr/lib/ldqnx.so.2",
+  "needed": [
+    "libc.so.3"
+  ],
+  "imports": [
+    "ThreadCtl",
+    "__aeabi_uldivmod",
+    "_init_libc",
+    "clock_gettime",
+    "close",
+    "exit",
+    "getpid",
+    "memcpy",
+    "memset",
+    "mmap_device_io",
+    "nanosleep",
+    "open",
+    "read",
+    "signal",
+    "snprintf",
+    "strcmp",
+    "strlen",
+    "strtoul",
+    "unlink",
+    "vsnprintf",
+    "write"
+  ],
+  "libc_sha256": "bb2d030fb7ecb409e2f61cb66e6fa88c0d584515f62a29d767801288f98d1f7d",
+  "relocation_types": [
+    22
+  ],
+  "entry": "0x101064",
+  "runtime_tested": false,
+  "hardware_access": "read-only CAN0 IF2 and verified M30 RAM",
+  "note": "ELF/import audit and host tests are not a QNX runtime test."
+}
