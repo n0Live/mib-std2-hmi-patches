@@ -281,8 +281,15 @@ public final class VerifyGaugeLayout {
             refresh.invoke(slot, now + (driveModeOffroad ? 0 : 750));
             check(flow.get_absSelectedIndex() == 0, "applied selection before the list was ready");
             flow.ready = true;
+            if (!sport) {
+                // The startup layout has selected the saved item but its snap is still in flight.
+                flow.moveTo(2);
+                flow.visibleIndex = 0;
+                flow.snapActive = true;
+            }
             refresh.invoke(slot, now + (driveModeOffroad ? 1 : 1000));
             check(flow.get_absSelectedIndex() == 2, "did not restore saved gauge");
+            check(flow.visibleIndex == 1 && !flow.snapActive, "did not centre the restored gauge");
             check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "startup changed saved choice");
             if (!sport) {
                 refresh.invoke(slot, now + 10000);
@@ -379,6 +386,8 @@ public final class VerifyGaugeLayout {
             (ListItemModel) gauge(Gauge.BATTERY).widgets[0],
         };
         private int targetIndex;
+        int visibleIndex;
+        boolean snapActive;
         boolean ready;
 
         SelectionFlow(int outline) { this.outline = outline; }
@@ -389,7 +398,11 @@ public final class VerifyGaugeLayout {
         public int getEnabledIndexByAbsIndex(int index) { return index == 2 ? 1 : index == 0 ? 0 : -1; }
         public ListItemModel getItemMaster(int index) { return ready ? items[index] : null; }
         public int getTargetSelectedIndex() { return targetIndex; }
-        public void setTargetSelectedIndex(int index, int direction) { targetIndex = index; }
+        public void setTargetSelectedIndex(int index, int direction) {
+            if (snapActive && targetIndex == index) return;
+            targetIndex = visibleIndex = index;
+        }
+        public void stopSnapAnimation() { snapActive = false; }
         protected void selectedIndexChanged(int previousIndex) { }
 
         void moveTo(int index) {

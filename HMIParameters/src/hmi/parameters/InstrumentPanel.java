@@ -488,8 +488,11 @@ public final class InstrumentPanel implements Runnable {
                 int enabled = flow.getEnabledIndexByAbsIndex(i);
                 flow.disableAnimations();
                 try {
+                    if (!sport)
+                        flow.stopSnapAnimation();
                     flow.set_absSelectedIndex(i);
-                    if (flow.getTargetSelectedIndex() != enabled)
+                    // A matching index does not mean the vertical list is already centred.
+                    if (!sport || flow.getTargetSelectedIndex() != enabled)
                         flow.setTargetSelectedIndex(enabled, 0);
                 } finally {
                     flow.enableAnimations();
