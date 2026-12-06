@@ -38,9 +38,45 @@ final class SevenSegment {
 
     /** The stock size, or smaller if the gauge's digits would not fit the room. */
     static int fittingSize(Gauge gauge, int size, int room) {
-        int width = width(gauge, size);
+        return fit(width(gauge, size), size, room);
+    }
+
+    /** The stock size, or smaller if the text would not fit the room. */
+    static int fittingSize(String text, int size, int room) {
+        return fit(width(text, size), size, room);
+    }
+
+    private static int fit(int width, int size, int room) {
         if (room <= 0 || width <= room) return size;
         return Math.max(10, size * room / width);
+    }
+
+    // Plain advances in the same font: the digits are proportional (0 is the widest at 650).
+    private static final int[] PLAIN_DIGIT_ADVANCE = {650, 363, 553, 498, 583, 529, 553, 474, 559, 551};
+
+    /**
+     * Width in pixels of a text at a font size: exact for the seven-segment characters and
+     * the plain digits, point, comma, hyphen and degree sign of the unit's font; any other
+     * character counts as wide as a 0.
+     */
+    static int width(String text, int size) {
+        int units = 0;
+        for (int i = 0; i < text.length(); i++) units += advance(text.charAt(i));
+        return (units * size + 999) / 1000;
+    }
+
+    private static int advance(char c) {
+        if (c == POINT) return POINT_ADVANCE;
+        if (c >= ZERO && c <= HYPHEN) return DIGIT_ADVANCE;
+        if (c >= '0' && c <= '9') return PLAIN_DIGIT_ADVANCE[c - '0'];
+        switch (c) {
+            case '.': return 206;
+            case ',': return 219;
+            case '-': return 415;
+            case ' ': return 300;
+            case '\u00b0': return 314;
+            default: return 650;
+        }
     }
 
     /** The reading as the stock formatter would write it (raw < 0: no value). */

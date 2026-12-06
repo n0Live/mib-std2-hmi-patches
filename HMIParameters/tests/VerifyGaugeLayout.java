@@ -150,6 +150,7 @@ public final class VerifyGaugeLayout {
         checkSportStyle();
         checkSevenSegment();
         checkSportRealTubes();
+        checkStockLabelsFillLater();
         checkHold();
         checkSelections(selections);
         System.out.println("Offroad unit, icon alignment, temperature text and RPM verified.");
@@ -418,7 +419,10 @@ public final class VerifyGaugeLayout {
         check(batteryValue.get_y() == 70 && batteryValue.get_height() == 56, "sport value uses the stock value box");
         check(batteryValue.get_alignmentHorizontal() == TextAreaModel.ALIGNMENTHORIZONTAL_CENTER, "sport value text centered");
         check("Digital".equals(batteryValue.get_font().getName()), "sport value uses the stock font");
-        check(batteryValue.get_font().getSize() == 36, "battery font scaled for five characters");
+        check(batteryValue.get_font().getSize() == 48, "battery starts at the stock font size");
+        String plain = GaugePresentation.text(Gauge.BATTERY, 1470, false, batteryValue, true, System.currentTimeMillis());
+        check(plain.equals("14.70") && batteryValue.get_font().getSize() == 48,
+                "plain battery text that fits keeps the stock font size, got " + batteryValue.get_font().getSize());
         GaugeIcon batteryIcon = (GaugeIcon) batteryList.getChild(1);
         check(batteryIcon.get_x() + batteryIcon.get_width() / 2 == stockCenter, "sport icon centered under the value");
         check(batteryIcon.get_y() >= 70 + 56, "sport icon below the value");
@@ -516,6 +520,27 @@ public final class VerifyGaugeLayout {
         GaugeSignals.update(2, 100, 0);
         check(GaugeSignals.read(2, System.currentTimeMillis()) == -1, "invalid torque hidden at once");
         GaugeSignals.update(2, 100, 1);
+
+        // A clock set behind the last sample: the sample's age is unknown, so the reading is
+        // hidden until a new valid sample arrives.
+        long t3 = System.currentTimeMillis();
+        BatteryState.availability(true);
+        BatteryState.value(14.3f, 1, t3);
+        check(BatteryState.hundredths(t3 + 1000) == 1430, "battery shown before the clock change");
+        check(BatteryState.hundredths(t3 - 60000) == -1, "battery hidden when the clock is behind the last sample");
+        check(BatteryState.hundredths(t3 - 1) == -1, "battery hidden 1 ms behind the last sample");
+        BatteryState.value(14.2f, 1, t3 - 60000);
+        check(BatteryState.hundredths(t3 - 59000) == 1420, "battery back after a valid sample on the new clock");
+        BatteryState.value(Float.NaN, 0, t3 - 58000);
+        check(BatteryState.hundredths(t3 - 58500) == -1, "invalid period started after the current time: hidden");
+        BatteryState.value(14.1f, 1, t3 - 58400);
+        check(BatteryState.hundredths(t3 - 58300) == 1410, "battery back after a valid sample");
+        GaugeSignals.availability(1, new CarViewOption(2, 0), 1);
+        GaugeSignals.update(1, 87, 1);
+        long t4 = System.currentTimeMillis();
+        check(GaugeSignals.read(1, t4 - 60000) == -1, "gearbox hidden when the clock is behind the last sample");
+        GaugeSignals.update(1, 88, 1);
+        check(GaugeSignals.read(1, System.currentTimeMillis()) == 88, "gearbox back after a valid sample");
         System.out.println("Signal hold verified.");
     }
 
@@ -636,6 +661,68 @@ public final class VerifyGaugeLayout {
 
     private static final Color UNLIT = new Color(0xff242424);
 
+    // A 254 x 254 Sport tube of a skin whose digit font is not VWThesis_MIB and whose stock value
+    // and "888" labels are still empty when the clones are styled: they fill in later. All four
+    // added readings must keep the stock size (30) as long as they fit, before and after.
+    private static void checkStockLabelsFillLater() {
+        int size = 254;
+        FontAttribs digits = new FontAttribs("SkinDigits.ttf", 30);
+        ListItem oilList = list("ListItem_OilTemp", size);
+        Instruments oilGauge = gaugeWidget("Instruments_OilTemp", size);
+        TextArea oilValue = text("TextArea_Value", 86, 108, 128, 74, digits);
+        TextArea oilBackground = text("TextArea_Value_Background", 86, 108, 128, 74, digits);
+        oilBackground.set_colorForeground(UNLIT);
+        oilGauge.setChildren(new WidgetModel[] {oilBackground, oilValue,
+                staticImage("Icon_OilTemp_C", 122, 170, 54, 54)});
+        oilList.setChildren(new WidgetModel[] {oilGauge});
+        WidgetModel[] stock = {gauge("ListItem_Power").widgets[0], oilList};
+        check(!SportStyle.segmentLook(oilValue), "empty stock labels: no seven-segment look yet");
+
+        Gauge[] specs = {Gauge.BATTERY, Gauge.RPM, Gauge.GEARBOX, Gauge.TORQUE};
+        int[] readings = {1210, 850, 18, 45};
+        String[] segmentTexts = {"12.10", "0850", "018", "045"};
+        TextArea[] values = new TextArea[specs.length];
+        TextArea[] backgrounds = new TextArea[specs.length];
+        for (int g = 0; g < specs.length; g++) {
+            ListItem cloneList = list(specs[g].name, size);
+            Instruments cloneGauge = gaugeWidget("Instruments_Power", size);
+            values[g] = text("TextLabel_Value", 54, 108, 146, 74, digits);
+            backgrounds[g] = text("TextLabel_Value_Background", 86, 108, 130, 74, digits);
+            TextArea unit = text("TextLabel_Unit", 114, 178, 70, 32, new FontAttribs("SkinLight.ttf", 14));
+            cloneGauge.setChildren(new WidgetModel[] {backgrounds[g], values[g], unit});
+            cloneList.setChildren(new WidgetModel[] {cloneGauge});
+            CloneData data = new CloneData(5, 1);
+            data.widgets[0] = cloneList;
+            data.widgets[1] = cloneGauge;
+            data.widgets[2] = backgrounds[g];
+            data.widgets[3] = values[g];
+            data.widgets[4] = unit;
+            SportStyle.apply(stock, data, specs[g]);
+            check(values[g].get_font().getSize() == 30, specs[g].name + ": stock size at setup, got "
+                    + values[g].get_font().getSize());
+        }
+        long now = System.currentTimeMillis();
+        for (int g = 0; g < specs.length; g++) {
+            String shown = GaugePresentation.text(specs[g], readings[g], false, values[g], true, now);
+            check(shown.indexOf(SevenSegment.ZERO) < 0, specs[g].name + ": plain text while the stock labels are empty");
+            check(values[g].get_font().getSize() == 30, specs[g].name + ": plain text keeps the stock size, got "
+                    + values[g].get_font().getSize());
+        }
+
+        // The stock labels fill in, as logged on the unit: "888" background, "---" value.
+        oilBackground.set_text(seg("888"));
+        oilValue.set_text(seg("---"));
+        for (int g = 0; g < specs.length; g++) {
+            String where = specs[g].name + " after the stock labels filled in: ";
+            String shown = GaugePresentation.text(specs[g], readings[g], false, values[g], true, now);
+            check(shown.equals(seg(segmentTexts[g])), where + "seven-segment value, got " + hex(shown));
+            check(values[g].get_font().getSize() == 30, where + "stock size 30, got " + values[g].get_font().getSize());
+            check(backgrounds[g].get_font().getSize() == 30, where + "background at the value size");
+            check(backgrounds[g].get_text().equals(SevenSegment.background(shown)), where + "unlit background");
+        }
+        System.out.println("Stock labels that fill in after setup: all readings at the stock size.");
+    }
+
     // Stock formatter output (FixFormatBaseImpl.fmt*7Segment): fixed digit count, zero padded,
     // U+F810 + digit, U+F81B point, U+F81C hyphen.
     private static void checkSevenSegment() {
@@ -658,6 +745,11 @@ public final class VerifyGaugeLayout {
         check(SevenSegment.width(Gauge.GEARBOX, 63) == 103, "three digits like the stock 090");
         check(SevenSegment.fittingSize(Gauge.BATTERY, 63, 192) == 63, "12.10 fits the Sport value box");
         check(SevenSegment.fittingSize(Gauge.BATTERY, 63, 100) == 42, "too narrow a box shrinks the digits");
+        // Plain digits of the same font are proportional: 1 363, 4 583, point 206, 7 474, 0 650.
+        check(SevenSegment.width("14.70", 1000) == 2276, "plain text width from the font advances");
+        check(SevenSegment.width(seg("12.10"), 63) == SevenSegment.width(Gauge.BATTERY, 63), "seven-segment text width");
+        check(SevenSegment.fittingSize("14.70", 48, 200) == 48, "plain text that fits keeps the size");
+        check(SevenSegment.fittingSize("14.70", 48, 100) == 43, "plain text wider than the room shrinks");
         check(SevenSegment.background(seg("12.10")).equals(seg("88.88")), "background keeps the point");
         check(SevenSegment.background(seg("---")).equals(seg("888")), "background of hyphens");
         check(SevenSegment.isSegments(seg("888")) && !SevenSegment.isSegments("888") && !SevenSegment.isSegments(""),

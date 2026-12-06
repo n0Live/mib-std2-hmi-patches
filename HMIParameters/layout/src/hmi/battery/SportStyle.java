@@ -75,14 +75,19 @@ final class SportStyle {
                 value.set_colorForeground(stockValue.get_colorForeground());
             FontAttribs font = stockValue.get_font() == null ? null : new FontAttribs(stockValue.get_font());
             if (font != null) {
+                // Start at the stock size and shrink only a text that does not fit the value box.
                 // Seven-segment digits are narrow (the unit's font: 541/1000 em, point 159/1000):
-                // 12.10 and four RPM digits fit the value box at the stock size. The plain UI digits
-                // of longer readings get three quarters of it.
+                // 12.10 and four RPM digits fit at the stock size. On some skins the stock labels
+                // are still empty here and fill in later, so fit() checks the size again for
+                // every text that is shown.
+                int stockSize = font.getSize();
+                int room = boxWidth - 2 * side;
                 if (segmentLook(stockValue))
-                    font.setSize(SevenSegment.fittingSize(gauge, font.getSize(), boxWidth - 2 * side));
-                else if (longReading(gauge))
-                    font.setSize(Math.max(10, font.getSize() * 3 / 4));
+                    font.setSize(SevenSegment.fittingSize(gauge, stockSize, room));
                 value.set_font(font);
+                synchronized (SIZES) {
+                    SIZES.put(value, new int[] {stockSize, room});
+                }
             }
             String segments = segments(data, list, value, stockValue);
 
@@ -146,8 +151,39 @@ final class SportStyle {
         }
     }
 
-    static boolean longReading(Gauge gauge) {
-        return gauge == Gauge.BATTERY || gauge == Gauge.RPM;
+    // Stock font size and text room of each styled value label: {size, room}.
+    private static final WeakHashMap SIZES = new WeakHashMap();
+
+    /**
+     * Font size for a Sport text of a styled value: the stock size, smaller only when the text
+     * would not fit the value box. The "888" background keeps the size of the value.
+     */
+    static void fit(Gauge gauge, TextAreaModel value, String text) {
+        int[] size;
+        synchronized (SIZES) {
+            size = (int[]) SIZES.get(value);
+        }
+        if (size == null || text == null || value.get_font() == null) return;
+        int wanted = SevenSegment.fittingSize(text, size[0], size[1]);
+        if (value.get_font().getSize() != wanted) {
+            once("FIT " + gauge.name + " " + wanted, "GAUGES FIT gauge=" + gauge.name + " size="
+                    + value.get_font().getSize() + "->" + wanted + " stock=" + size[0] + " room=" + size[1]
+                    + " text='" + hex(text) + "'");
+            value.set_font(resized(value.get_font(), wanted));
+        }
+        TextAreaModel[] labels;
+        synchronized (SEGMENTS) {
+            labels = (TextAreaModel[]) SEGMENTS.get(value);
+        }
+        TextAreaModel back = labels == null ? null : labels[0];
+        if (back != null && back.get_font() != null && back.get_font().getSize() != wanted)
+            back.set_font(resized(back.get_font(), wanted));
+    }
+
+    private static FontAttribs resized(FontAttribs font, int size) {
+        FontAttribs copy = new FontAttribs(font);
+        copy.setSize(size);
+        return copy;
     }
 
     // Seven-segment look: the value label of each styled clone, with its "888" background label

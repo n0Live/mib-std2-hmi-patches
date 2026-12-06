@@ -56,18 +56,26 @@ final class Hold {
         available = ok;
     }
 
-    /** Null while the reading may be shown, otherwise why it is hidden. */
+    /**
+     * Null while the reading may be shown, otherwise why it is hidden. A clock set behind a
+     * stored time makes that time unknown: the sample counts as stale and an unavailable or
+     * invalid period as long enough, until a new valid sample or availability message arrives.
+     */
     String reason(long now) {
-        if (!available && (offSince == 0 || now - offSince >= grace))
+        if (!available && (offSince == 0 || expired(now - offSince, grace)))
             return "unavailable";
         if (good == 0)
             return "nodata";
-        if (badSince != 0 && now - badSince >= grace)
+        if (badSince != 0 && expired(now - badSince, grace))
             return "invalid";
-        // A clock set backwards counts as a fresh sample.
-        if (now - good > hold)
-            return "stale age=" + (now - good);
+        long age = now - good;
+        if (age < 0 || age > hold)
+            return "stale age=" + age;
         return null;
+    }
+
+    private static boolean expired(long elapsed, long limit) {
+        return elapsed < 0 || elapsed >= limit;
     }
 
     boolean fresh(long now) {
