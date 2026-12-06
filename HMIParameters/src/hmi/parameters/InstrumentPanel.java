@@ -20,7 +20,7 @@ public final class InstrumentPanel implements Runnable {
     private static final Hashtable heldReadings = new Hashtable();
     private static final Properties choices = new Properties();
     private static final File CHOICES_FILE = new File(System.getProperty(
-        "hmi.parameters.selection.path", "/tsd/var/hmi-battery.selection"));
+        "hmi.parameters.selection.path", "/tsd/var/hmi-parameters.selection"));
     private static final File CHOICES_TEMP = new File(CHOICES_FILE.getPath() + ".tmp");
     private static final File CHOICES_BACKUP = new File(CHOICES_FILE.getPath() + ".bak");
     private static boolean choicesLoaded;

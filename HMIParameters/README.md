@@ -16,7 +16,7 @@ five seconds from its original sample time. Each displayed field has its own
 timer. Repainting a gauge or receiving another snapshot of the same sample
 does not reset the timer.
 
-Each tube keeps its selected gauge independently. The patch saves the selection to `/tsd/var/hmi-battery.selection` after scrolling settles and restores it when Sport or Off-road opens, including when the HMI starts on that screen.
+Each tube keeps its selected gauge independently. The patch saves the selection to `/tsd/var/hmi-parameters.selection` after scrolling settles and restores it when Sport or Off-road opens, including when the HMI starts on that screen.
 
 The Off-road popup opened by the drive mode selector offers the same gauges.
 
