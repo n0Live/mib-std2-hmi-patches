@@ -95,6 +95,7 @@ public final class VerifyWheelHeatMemory {
             Unsafe unsafe = (Unsafe) singleton.get(null);
             if (args.length == 0) {
                 new VerifyWheelHeatMemory(unsafe, directory).verify();
+                verifyCorruptStore(directory);
                 System.out.println("Verified per-profile DSI confirmation, two-way restore, disk reload, "
                         + "failed operations, profile copy, and both reset paths");
             } else {
@@ -105,7 +106,7 @@ public final class VerifyWheelHeatMemory {
             try (java.util.stream.Stream<Path> files = Files.walk(directory)) {
                 Path[] paths = files.sorted(java.util.Comparator.reverseOrder()).toArray(Path[]::new);
                 for (Path path : paths) {
-                    Files.delete(path);
+                    Files.deleteIfExists(path);
                 }
             }
         }
@@ -366,16 +367,24 @@ public final class VerifyWheelHeatMemory {
     }
 
     private void checkSaved(int reference, String expected) throws Exception {
-        Properties values = new Properties();
-        try (InputStream input = Files.newInputStream(store)) {
-            values.load(input);
+        awaitSaved(store, reference, expected);
+    }
+
+    private static void awaitSaved(Path file, int reference, String expected) throws Exception {
+        for (int attempt = 0; attempt < 100; attempt++) {
+            Properties values = new Properties();
+            try (InputStream input = Files.newInputStream(file)) {
+                values.load(input);
+                if (java.util.Objects.equals(values.getProperty(Integer.toString(reference)), expected)) return;
+            } catch (java.nio.file.NoSuchFileException | IllegalArgumentException publishing) {
+            }
+            Thread.sleep(25);
         }
-        String actual = values.getProperty(Integer.toString(reference));
-        check(java.util.Objects.equals(actual, expected),
-                "Profile " + reference + " saved " + actual + ", expected " + expected);
+        throw new AssertionError("Profile " + reference + " did not persist " + expected);
     }
 
     private void checkReload(int reference, int expected) throws Exception {
+        checkSaved(reference, expected == 0 ? null : Integer.toString(expected));
         Class<?> type = Class.forName("hmi.wheelheat.WheelHeatStore");
         Constructor<?> constructor = type.getDeclaredConstructor();
         constructor.setAccessible(true);
@@ -383,6 +392,25 @@ public final class VerifyWheelHeatMemory {
         stepFor.setAccessible(true);
         check(((Integer) stepFor.invoke(constructor.newInstance(), reference)) == expected,
                 "Reloaded profile value is incorrect");
+    }
+
+    private static void verifyCorruptStore(Path directory) throws Exception {
+        Path file = directory.resolve("damaged.properties");
+        Path backup = directory.resolve("damaged.properties.bak");
+        byte[] malformed = "1=\\u0XYZ\n".getBytes("US-ASCII");
+        Files.write(file, malformed);
+        Files.write(backup, "3=1\n".getBytes("US-ASCII"));
+        System.setProperty("hmi.wheelheat.memory.path", file.toString());
+        Class<?> type = Class.forName("hmi.wheelheat.WheelHeatStore");
+        Constructor<?> create = type.getDeclaredConstructor();
+        create.setAccessible(true);
+        Method save = type.getDeclaredMethod("save", int.class, int.class);
+        save.setAccessible(true);
+        save.invoke(create.newInstance(), 1, 2);
+        awaitSaved(file, 1, "2");
+        awaitSaved(file, 3, "1");
+        check(java.util.Arrays.equals(malformed, Files.readAllBytes(directory.resolve("damaged.properties.corrupt"))),
+                "Malformed original was not preserved");
     }
 
     private Object installProfileField(Unsafe unsafe, String name) throws Exception {
