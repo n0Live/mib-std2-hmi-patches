@@ -486,6 +486,7 @@ public final class VerifyGaugeLayout {
         check(BatteryState.hundredths(t0) == 1470, "battery shown");
         check(BatteryState.hundredths(t0 + 6000) == 1470, "battery held through a 6 s gap");
         check(BatteryState.hundredths(t0 + 31000) == -1, "battery hidden after 30 s without data");
+        check(BatteryState.hundredths(t0 + 1000) == -1, "wall-clock rollback did not revive expired battery data");
         BatteryState.value(14.6f, 1, t0);
         BatteryState.value(Float.NaN, 0, t0 + 100);
         check(BatteryState.hundredths(t0 + 1000) == 1460, "single invalid battery sample ignored");
@@ -498,7 +499,8 @@ public final class VerifyGaugeLayout {
         check(BatteryState.hundredths(off + 1000) == 1440, "short availability drop ignored");
         check(BatteryState.hundredths(off + 3500) == -1, "battery hidden when unavailable for 3 s");
         BatteryState.availability(true);
-        check(BatteryState.hundredths(off + 100) == 1440, "battery back when available again");
+        BatteryState.value(14.4f, 1, System.currentTimeMillis());
+        check(BatteryState.hundredths(System.currentTimeMillis()) == 1440, "battery back after availability and new data");
 
         GaugeSignals.availability(1, new CarViewOption(2, 0), 1);
         GaugeSignals.update(1, 85, 1);
@@ -506,6 +508,7 @@ public final class VerifyGaugeLayout {
         check(GaugeSignals.read(1, t1) == 85, "gearbox shown");
         check(GaugeSignals.read(1, t1 + 6000) == 85, "gearbox held through a 6 s gap");
         check(GaugeSignals.read(1, t1 + 31000) == -1, "gearbox hidden after 30 s without data");
+        GaugeSignals.update(1, 85, 1);
         GaugeSignals.update(1, 255, 1);
         check(GaugeSignals.read(1, System.currentTimeMillis() + 1000) == 85, "single out-of-range gearbox sample ignored");
         check(GaugeSignals.read(1, System.currentTimeMillis() + 3500) == -1, "gearbox hidden after 3 s of invalid data");
@@ -526,19 +529,23 @@ public final class VerifyGaugeLayout {
         long t3 = System.currentTimeMillis();
         BatteryState.availability(true);
         BatteryState.value(14.3f, 1, t3);
+        check(Gauge.BATTERY.reading(t3 - 1) == 1430, "a sample newer than the frame remains valid");
         check(BatteryState.hundredths(t3 + 1000) == 1430, "battery shown before the clock change");
         check(BatteryState.hundredths(t3 - 60000) == -1, "battery hidden when the clock is behind the last sample");
         check(BatteryState.hundredths(t3 - 1) == -1, "battery hidden 1 ms behind the last sample");
+        check(BatteryState.hundredths(t3 + 1) == -1, "clock catch-up cannot revive the battery sample");
         BatteryState.value(14.2f, 1, t3 - 60000);
         check(BatteryState.hundredths(t3 - 59000) == 1420, "battery back after a valid sample on the new clock");
         BatteryState.value(Float.NaN, 0, t3 - 58000);
         check(BatteryState.hundredths(t3 - 58500) == -1, "invalid period started after the current time: hidden");
+        check(BatteryState.hundredths(t3 - 57900) == -1, "clock catch-up cannot reopen the invalid grace period");
         BatteryState.value(14.1f, 1, t3 - 58400);
         check(BatteryState.hundredths(t3 - 58300) == 1410, "battery back after a valid sample");
         GaugeSignals.availability(1, new CarViewOption(2, 0), 1);
         GaugeSignals.update(1, 87, 1);
         long t4 = System.currentTimeMillis();
         check(GaugeSignals.read(1, t4 - 60000) == -1, "gearbox hidden when the clock is behind the last sample");
+        check(GaugeSignals.read(1, t4 + 1) == -1, "clock catch-up cannot revive the gearbox sample");
         GaugeSignals.update(1, 88, 1);
         check(GaugeSignals.read(1, System.currentTimeMillis()) == 88, "gearbox back after a valid sample");
         System.out.println("Signal hold verified.");
@@ -661,12 +668,11 @@ public final class VerifyGaugeLayout {
 
     private static final Color UNLIT = new Color(0xff242424);
 
-    // A 254 x 254 Sport tube of a skin whose digit font is not VWThesis_MIB and whose stock value
-    // and "888" labels are still empty when the clones are styled: they fill in later. All four
-    // added readings must keep the stock size (30) as long as they fit, before and after.
+    // Amundsen's 254 x 254 Sport tube starts with empty stock labels. When they fill in,
+    // the readings keep the stock size and RPM switches to unpadded seven-segment digits.
     private static void checkStockLabelsFillLater() {
         int size = 254;
-        FontAttribs digits = new FontAttribs("SkinDigits.ttf", 30);
+        FontAttribs digits = new FontAttribs("SkodaProScreen-Regular_Switched.ttf", 30);
         ListItem oilList = list("ListItem_OilTemp", size);
         Instruments oilGauge = gaugeWidget("Instruments_OilTemp", size);
         TextArea oilValue = text("TextArea_Value", 86, 108, 128, 74, digits);
@@ -680,7 +686,7 @@ public final class VerifyGaugeLayout {
 
         Gauge[] specs = {Gauge.BATTERY, Gauge.RPM, Gauge.GEARBOX, Gauge.TORQUE};
         int[] readings = {1210, 850, 18, 45};
-        String[] segmentTexts = {"12.10", "0850", "018", "045"};
+        String[] segmentTexts = {"12.10", "850", "018", "045"};
         TextArea[] values = new TextArea[specs.length];
         TextArea[] backgrounds = new TextArea[specs.length];
         for (int g = 0; g < specs.length; g++) {
@@ -720,6 +726,10 @@ public final class VerifyGaugeLayout {
             check(backgrounds[g].get_font().getSize() == 30, where + "background at the value size");
             check(backgrounds[g].get_text().equals(SevenSegment.background(shown)), where + "unlit background");
         }
+        check(GaugePresentation.text(Gauge.RPM, 0, false, values[1], true, now).equals(seg("0"))
+                && backgrounds[1].get_text().equals(seg("8")), "Amundsen zero RPM uses one digit and one background segment");
+        check(GaugePresentation.text(Gauge.RPM, -1, false, values[1], true, now).equals(seg("----")),
+                "Amundsen keeps the missing RPM indication");
         System.out.println("Stock labels that fill in after setup: all readings at the stock size.");
     }
 

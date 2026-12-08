@@ -243,7 +243,9 @@ final class SportStyle {
                     + " stockValue='" + hex(stockValue.get_text()) + "' font=" + stockValue.get_font());
             return null;
         }
-        String digits = SevenSegment.text(gauge, raw, fahrenheit);
+        String digits = gauge == Gauge.RPM && raw >= 0 && amundsenFont(stockValue.get_font())
+                ? SevenSegment.format(raw, 0, 0)
+                : SevenSegment.text(gauge, raw, fahrenheit);
         if (back != null) {
             String unlit = SevenSegment.background(digits);
             if (!unlit.equals(back.get_text())) back.set_text(unlit);
@@ -266,6 +268,10 @@ final class SportStyle {
 
     private static boolean vwFont(FontAttribs font) {
         return font != null && font.getName() != null && font.getName().startsWith("VWThesis_MIB");
+    }
+
+    private static boolean amundsenFont(FontAttribs font) {
+        return font != null && font.getName() != null && font.getName().startsWith("SkodaProScreen");
     }
 
     private static boolean isBackgroundName(String name) {

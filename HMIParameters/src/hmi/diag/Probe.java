@@ -111,7 +111,7 @@ public final class Probe implements DSICarVehicleStatesListener {
         org.dsi.ifc.carvehiclestates.DynamicVehicleInfoMidFrequent a0, int a1) {
         hmi.battery.GaugeSignals.update(1, a0 == null ? -1 : a0.gearboxOilTemperature, a1);
         hmi.battery.BatteryState.value(
-            a0 == null ? Float.NaN : a0.batteryVoltage, a1, System.currentTimeMillis());
+            a0 == null ? Float.NaN : a0.batteryVoltage, a1);
         if (PatchLogger.isDebug())
             record("updateDynamicVehicleInfoMidFrequent", new Object[] {a0, new Integer(a1)});
     }

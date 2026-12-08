@@ -6,6 +6,10 @@ public final class BatteryState {
     private static final Hold hold = new Hold("BATTERY", 30000, 3000);
     private static float voltage;
 
+    public static synchronized void value(float v, int validity) {
+        value(v, validity, System.currentTimeMillis());
+    }
+
     public static synchronized void value(float v, int validity, long now) {
         boolean ok = validity == 1 && !Float.isNaN(v) && !Float.isInfinite(v) && v >= 0 && v <= 30;
         if (ok)
@@ -19,6 +23,10 @@ public final class BatteryState {
 
     public static synchronized int hundredths(long now) {
         return hold.fresh(now) ? Math.round(voltage * 100) : -1;
+    }
+
+    static synchronized int hundredthsForDisplay(long frameTime) {
+        return hundredths(Math.max(frameTime, System.currentTimeMillis()));
     }
 
     public static String text(int v) {

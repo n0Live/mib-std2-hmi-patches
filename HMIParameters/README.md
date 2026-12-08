@@ -11,7 +11,7 @@ Adds gauges to the MIB2 STD2 Sport and Off-road screens.
 
 Valid transmission temperature readings below the scale minimum remain visible. The needle stays at the start of the scale. An unavailable reading shows `- - -`.
 
-Battery voltage and transmission oil temperature come with the mid-frequency vehicle data, 7.5–11.9 s apart on a P0480T unit. The last valid reading stays visible for 30 s, and invalid or unavailable states shorter than 3 s are ignored, so these gauges do not drop to `- - -` between samples. Torque and engine speed keep the 5 s limit.
+Battery voltage and transmission oil temperature come with the mid-frequency vehicle data, 7.5–11.9 s apart on a P0480T unit. The last valid reading stays visible for 30 s, and invalid or unavailable states shorter than 3 s are ignored, so these gauges do not drop to `- - -` between samples. Torque and engine speed keep the 5 s limit. When the clock moves behind a stored timestamp, the corresponding gauge waits for a new valid sample.
 
 Each tube keeps its selected gauge independently. The patch saves the selection to `/tsd/var/hmi-battery.selection` after scrolling settles and restores it when Sport or Off-road opens, including when the HMI starts on that screen.
 
@@ -19,7 +19,7 @@ The Off-road popup opened by the drive mode selector offers the same gauges.
 
 Battery and gearbox icons align with the stock image widget where available. The Off-road gearbox reading is centered and includes a degree sign. Sport shows the gearbox temperature as three digits with leading zeroes.
 
-On Sport, each gauge copies the value box, font and icon position of a stock temperature entry in its tube (engine oil first, then coolant). The icon moves into the gauge widget like the stock icon, so the 234 px side tubes scale it the same way as the 300 px middle tube. Where the stock entry uses the seven-segment look, the reading uses the firmware's seven-segment characters (U+F810–U+F819, point U+F81B, hyphen U+F81C) over an unlit `888` background, like the stock oil and coolant temperatures: gearbox oil and torque as three digits, engine speed as four, battery voltage as `dd.dd`, all with leading zeroes, and hyphens while no value is known.
+On Sport, each gauge copies the value box, font and icon position of a stock temperature entry in its tube (engine oil first, then coolant). The icon moves into the gauge widget like the stock icon, so the 234 px side tubes scale it the same way as the 300 px middle tube. Where the stock entry uses the seven-segment look, the reading uses the firmware's seven-segment characters (U+F810–U+F819, point U+F81B, hyphen U+F81C) over an unlit background. Gearbox oil and torque use three digits and battery voltage uses `dd.dd`. VW shows engine speed with four digits, including leading zeroes. On Amundsen the engine speed uses as many digits as needed. Hyphens indicate unavailable readings.
 
 Sport screen before and after these changes, with the added gauge in the left tube and the stock engine oil and coolant temperatures in the middle and right tubes:
 

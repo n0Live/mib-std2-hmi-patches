@@ -63,7 +63,8 @@ final class Gauge {
     }
 
     int reading(long now) {
-        return index == 0 ? BatteryState.hundredths(now) : GaugeSignals.read(index, now);
+        // A DSI callback may publish a sample after the frame timestamp was captured.
+        return index == 0 ? BatteryState.hundredthsForDisplay(now) : GaugeSignals.readForDisplay(index, now);
     }
 
     int needle(int reading) {
