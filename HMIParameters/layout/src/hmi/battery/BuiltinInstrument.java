@@ -30,6 +30,14 @@ public final class BuiltinInstrument implements Instrument {
         return spec.name;
     }
 
+    public void applySportStyle(WidgetModel[] stockItems, CloneData data) {
+        SportStyle.apply(stockItems, data, spec);
+    }
+
+    public static void releaseSportStyle(CloneData data) {
+        SportStyle.release(data);
+    }
+
     public Display mount(final CloneData data, ListItemModel template,
                          final AbstractViewHandler owner, final boolean sport, boolean master) {
         ListItemModel item = (ListItemModel) data.widgets[0];
@@ -66,12 +74,12 @@ public final class BuiltinInstrument implements Instrument {
                 (ListItem) item, spec.icon(spec == Gauge.GEARBOX && owner.hmiUsesFahrenheit()), master, data);
         if (!sport) GaugeDecoration.attachUnit(data, spec, master);
         return new Display() {
-            public void update(long now, ReadingHold readings) { paint(data, owner, sport, now, readings); }
+            public void update(long now, ReadingHold readings) { paint(data, owner, sport, now); }
         };
     }
 
-    private void paint(CloneData data, AbstractViewHandler owner, boolean sport, long now, ReadingHold readings) {
-        int reading = spec.heldReading(readings, now);
+    private void paint(CloneData data, AbstractViewHandler owner, boolean sport, long now) {
+        int reading = spec.reading(now);
         int state = reading >= 0 ? 1 : 2;
         if (state != signalState && owner != null) {
             String label = "GAUGES " + owner.getName() + " " + spec.name;

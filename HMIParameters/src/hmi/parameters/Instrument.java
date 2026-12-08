@@ -21,4 +21,9 @@ public interface Instrument {
         // Call the shared hold with the original receipt time, not the redraw time.
         void update(long now, ReadingHold readings);
     }
+
+    /** Optional lifecycle of the centred entry. Only the master receives these notifications. */
+    interface SelectionAware extends Display {
+        void selected(boolean active);
+    }
 }

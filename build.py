@@ -27,6 +27,7 @@ SUPPORTED_JXE_SHA256 = "19b8d29b9bdd650ae02dbd077a749dea3bc355deea887c0e4fc8c216
 SUPPORTED_JAR_CONTENT = {
     "8fefa1624aae4e17ada1819bc859e2e884e342024c2ac5aef4f8f6659850bec8",  # Reference JAR
     "126c3fcc9b56cc6f72d8f27675c988fe79963cb05902ae115e3e8e01db4a8af3",  # jxe2jar output
+    "5eebe0669f2a883a700cdc672f56059725ae49a6b685195baaf75a3d4e06f5ad",  # P0480T JAR
 }
 CONVERTER = ROOT / "tools" / "jxe2jar" / "jxe2jar.py"
 WHEEL_CLASSES = {
@@ -145,7 +146,7 @@ def build_parameters(source, classes, firmware, common):
     shutil.copytree(source / "src", sources)
     shutil.copytree(source / "layout" / "src", sources, dirs_exist_ok=True)
     run_java_tool("java", "-Djava.awt.headless=true", "-cp", tools, "EmbedIcons",
-                  source / "resources" / "hmi" / "gauges", sources / "hmi" / "battery" / "EmbeddedIcons.java")
+                  source / "artwork", sources / "hmi" / "battery" / "EmbeddedIcons.java")
     compile_sources(sources, classes, os.pathsep.join(map(str, (firmware, common))))
     run_java_tool("java", "-cp", tools, "PatchGaugeLayout", firmware, classes)
 
@@ -203,7 +204,7 @@ def verify_gauge_jar(jar, firmware, work):
                   ROOT / "HMIParameters" / "tests" / "VerifyGaugeLayout.java")
     test_classpath = os.pathsep.join((str(tests), classpath))
     run_jar_check("-ea", "-Xverify:all", "-Djava.awt.headless=true",
-                  "-cp", test_classpath, "hmi.battery.VerifyGaugeLayout", jar)
+                  "-cp", test_classpath, "hmi.battery.VerifyGaugeLayout", jar, "", ROOT / "HMIParameters" / "artwork")
     descriptor = "META-INF/services/hmi.parameters.InstrumentProvider"
     provider = "hmi.battery.VerifyGaugeLayout$"
     sport = work / "test-sport-provider.jar"
@@ -227,7 +228,8 @@ def verify_awd_integration(parameters, firmware, work, addon=None):
     run_java_tool("javac", "-encoding", "UTF-8", "-cp", classpath, "-d", tests, test_source)
     boot_path = os.pathsep.join((str(tests), classpath))
     run_jar_check("-ea", "-Xverify:all", "-Djava.awt.headless=true", f"-Xbootclasspath/p:{boot_path}",
-                  "-cp", tests, "hmi.battery.VerifyGaugeLayout", parameters, "with-addon")
+                  "-cp", tests, "hmi.battery.VerifyGaugeLayout", parameters, "with-addon",
+                  ROOT / "HMIParameters" / "artwork")
     print(f"{parameters.name}: AWD instruments and persisted selections checked", flush=True)
 
 

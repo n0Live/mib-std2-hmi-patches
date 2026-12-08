@@ -18,13 +18,8 @@ import java.io.*;
 public final class InstrumentPanel implements Runnable {
     private static final Hashtable sessions = new Hashtable();
     private static final Hashtable heldReadings = new Hashtable();
-    private static final Properties choices = new Properties();
-    private static final File CHOICES_FILE = new File(System.getProperty(
-        "hmi.parameters.selection.path", "/tsd/var/hmi-parameters.selection"));
-    private static final File CHOICES_TEMP = new File(CHOICES_FILE.getPath() + ".tmp");
-    private static final File CHOICES_BACKUP = new File(CHOICES_FILE.getPath() + ".bak");
-    private static boolean choicesLoaded;
-    private static long choicesSaveAt;
+    private static final SelectionStore choices = new SelectionStore(new File(System.getProperty(
+        "hmi.parameters.selection.path", "/tsd/var/hmi-parameters.selection")));
     final AbstractViewHandler owner;
     final boolean sport;
     private final boolean driveModeOffroad;
@@ -55,7 +50,7 @@ public final class InstrumentPanel implements Runnable {
             s.scan(h.getView());
             if (s.slots.size() != 3)
                 throw new IllegalStateException("expected 3 tube lists, found " + s.slots.size());
-            loadChoices();
+            choices.start();
             sessions.put(h, s);
             for (int i = 0; i < s.slots.size(); i++)
                 ((Slot) s.slots.elementAt(i)).install();
@@ -155,7 +150,7 @@ public final class InstrumentPanel implements Runnable {
         InstrumentPanel s = (InstrumentPanel) sessions.get(h);
         if (s != null) {
             s.stop();
-            saveChoices(true);
+            choices.flush();
         }
     }
 
@@ -178,7 +173,7 @@ public final class InstrumentPanel implements Runnable {
         if (s == null)
             return;
         s.stop();
-        saveChoices(true);
+        choices.flush();
         for (int i = 0; i < s.slots.size(); i++)
             try {
                 ((Slot) s.slots.elementAt(i)).dispose(true);
@@ -215,67 +210,9 @@ public final class InstrumentPanel implements Runnable {
             long now = System.currentTimeMillis();
             for (int i = 0; i < slots.size(); i++)
                 ((Slot) slots.elementAt(i)).refresh(now);
-            saveChoices(false);
         } catch (Throwable e) {
             PatchLogger.PARAMETERS.error("GAUGES UPDATE_FAILED view=" + owner.getName() + " " + e);
             stop();
-        }
-    }
-
-    private static synchronized void loadChoices() {
-        if (choicesLoaded)
-            return;
-        choicesLoaded = true;
-        try {
-            File file = CHOICES_FILE.exists() ? CHOICES_FILE : CHOICES_BACKUP;
-            FileInputStream in = new FileInputStream(file);
-            try {
-                choices.load(in);
-            } finally {
-                in.close();
-            }
-        } catch (FileNotFoundException absent) {
-        } catch (Exception e) {
-            PatchLogger.PARAMETERS.warn("GAUGES CHOICES_READ_FAILED " + e);
-        }
-    }
-
-    private static synchronized boolean rememberChoice(String key, String name) {
-        if (name.equals(choices.getProperty(key)))
-            return false;
-        choices.setProperty(key, name);
-        choicesSaveAt = System.currentTimeMillis() + 500;
-        return true;
-    }
-
-    private static synchronized void saveChoices(boolean force) {
-        if (choicesSaveAt == 0 || (!force && System.currentTimeMillis() < choicesSaveAt))
-            return;
-        try {
-            FileOutputStream out = new FileOutputStream(CHOICES_TEMP);
-            try {
-                choices.store(out, "HMI Parameters: instrument names per tube");
-                out.getFD().sync();
-            } finally {
-                out.close();
-            }
-            if (!CHOICES_TEMP.renameTo(CHOICES_FILE)) {
-                // Some JVMs require the rename destination to be absent.
-                if (!CHOICES_FILE.exists() || (CHOICES_BACKUP.exists() && !CHOICES_BACKUP.delete())
-                        || !CHOICES_FILE.renameTo(CHOICES_BACKUP))
-                    throw new IOException("cannot replace " + CHOICES_FILE);
-                if (!CHOICES_TEMP.renameTo(CHOICES_FILE)) {
-                    CHOICES_BACKUP.renameTo(CHOICES_FILE);
-                    throw new IOException("cannot publish " + CHOICES_FILE);
-                }
-            }
-            if (CHOICES_BACKUP.exists())
-                CHOICES_BACKUP.delete();
-            choicesSaveAt = 0;
-            hmi.diag.Probe.debugEvent("GAUGES CHOICES_SAVED");
-        } catch (Exception e) {
-            choicesSaveAt = System.currentTimeMillis() + 5000;
-            PatchLogger.PARAMETERS.warn("GAUGES CHOICES_SAVE_FAILED " + e);
         }
     }
 
@@ -320,6 +257,9 @@ public final class InstrumentPanel implements Runnable {
         int fallbackIndex = -1;
         long restoreFrom;
         long restoreUntil;
+        long lastRestoreCheck;
+        boolean waitingForChoices;
+        private Instrument.SelectionAware activeDisplay;
         Slot(FlowList f, ListItemModel source, int position) {
             flow = f;
             this.source = source;
@@ -364,6 +304,8 @@ public final class InstrumentPanel implements Runnable {
             try {
                 display = instrument.mount(data, template, owner, sport, master);
                 if (display == null) throw new IllegalStateException("instrument returned no display");
+                if (sport && instrument instanceof BuiltinInstrument)
+                    ((BuiltinInstrument) instrument).applySportStyle(originalChildren, data);
             } catch (RuntimeException e) {
                 data = mountFailed(instrument, master, data, e);
             } catch (LinkageError e) {
@@ -392,7 +334,7 @@ public final class InstrumentPanel implements Runnable {
         }
 
         private CloneData mountFailed(Instrument instrument, boolean master, CloneData data, Throwable error) {
-            owner.hmiInstrumentDestroy(data, false);
+            destroy(data, false);
             PatchLogger.PARAMETERS.warn("INSTRUMENT MOUNT_FAILED " + instrument.id() + " " + error);
             if (master) return null;
             // FlowList needs a clone for an already registered master.
@@ -411,7 +353,7 @@ public final class InstrumentPanel implements Runnable {
             CloneData data = (CloneData) widget.getCloneData();
             if (owned.removeElement(data)) {
                 displays.remove(widget);
-                owner.hmiInstrumentDestroy(data, false);
+                destroy(data, false);
             } else {
                 factory.destroyWidgetCloneable(widget);
             }
@@ -429,11 +371,42 @@ public final class InstrumentPanel implements Runnable {
         void refresh(long now) {
             StockTemperatures.refresh(originalChildren, owner);
             restoreChoice(now);
+            int index = flow.get_absSelectedIndex();
+            ListItemModel centred = index < 0 ? null : flow.getItemMaster(index);
+            DisplayEntry selected = centred == null ? null : (DisplayEntry) displays.get(centred);
+            select(selected != null && selected.display instanceof Instrument.SelectionAware
+                    ? (Instrument.SelectionAware) selected.display : null);
             long renderTime = System.currentTimeMillis();
+            boolean scrolling = flow.isSnapAnimationActive();
             for (int i = 0; i < owned.size(); i++) {
                 CloneData data = (CloneData) owned.elementAt(i);
-                update((DisplayEntry) displays.get(data.widgets[0]), renderTime);
+                DisplayEntry entry = (DisplayEntry) displays.get(data.widgets[0]);
+                if (entry == null) continue;
+                if (!scrolling && entry.display instanceof Instrument.SelectionAware
+                        && (selected == null || selected.instrument != entry.instrument)) continue;
+                update(entry, renderTime);
             }
+        }
+
+        private void select(Instrument.SelectionAware next) {
+            if (activeDisplay == next) return;
+            Instrument.SelectionAware previous = activeDisplay;
+            activeDisplay = null;
+            notifySelection(previous, false);
+            if (notifySelection(next, true)) activeDisplay = next;
+        }
+
+        private boolean notifySelection(Instrument.SelectionAware display, boolean active) {
+            if (display == null) return false;
+            try {
+                display.selected(active);
+                return true;
+            } catch (RuntimeException e) {
+                PatchLogger.PARAMETERS.warn("INSTRUMENT SELECTION_FAILED " + e);
+            } catch (LinkageError e) {
+                PatchLogger.PARAMETERS.warn("INSTRUMENT SELECTION_FAILED " + e);
+            }
+            return false;
         }
 
         private void update(DisplayEntry entry, long now) {
@@ -448,6 +421,7 @@ public final class InstrumentPanel implements Runnable {
         }
 
         private void fail(DisplayEntry entry, Throwable error) {
+            if (activeDisplay == entry.display) select(null);
             entry.display = null;
             WidgetModel[] children = ((ListItemModel) entry.data.widgets[0]).getChildren();
             for (int i = 0; i < children.length; i++) children[i].set_visible(false);
@@ -461,17 +435,9 @@ public final class InstrumentPanel implements Runnable {
         }
 
         void activate() {
-            // Stock ASL settings accept only the stock selection IDs.
-            // Save the selected widget name separately so the new entries persist.
-            pendingChoice = choices.getProperty(choiceKey());
-            if (pendingChoice == null && !sport && !driveModeOffroad)
-                pendingChoice = choices.getProperty(owner.getName() + "." + flow.get_name());
-            if (!sport)
-                offroadChoice = pendingChoice;
+            waitingForChoices = true;
             fallbackIndex = -1;
-            long now = System.currentTimeMillis();
-            restoreFrom = driveModeOffroad ? now : now + 500;
-            restoreUntil = now + 2000;
+            prepareRestore(System.currentTimeMillis());
             mapping = flow.getController().getOutEventMapping("selectionChanged");
             flow.getController().setOutEventMapping("selectionChanged", -1);
             flow.getController().addOutEventListener(this);
@@ -479,7 +445,26 @@ public final class InstrumentPanel implements Runnable {
             PatchLogger.PARAMETERS.info("GAUGES TUBE " + flow.get_name() + " itemCount=" + flow.get_itemCount());
         }
 
+        private void prepareRestore(long now) {
+            if (!waitingForChoices || !choices.ready()) return;
+            waitingForChoices = false;
+            pendingChoice = choices.get(choiceKey());
+            if (pendingChoice == null && !sport && !driveModeOffroad)
+                pendingChoice = choices.get(owner.getName() + "." + flow.get_name());
+            if (!sport) offroadChoice = pendingChoice;
+            setRestoreWindow(now);
+        }
+
+        private void setRestoreWindow(long now) {
+            restoreFrom = driveModeOffroad ? now : now + 500;
+            restoreUntil = now + 2000;
+            lastRestoreCheck = now;
+        }
+
         void restoreChoice(long now) {
+            prepareRestore(now);
+            if (now < lastRestoreCheck) setRestoreWindow(now);
+            lastRestoreCheck = now;
             if (pendingChoice == null || now < restoreFrom)
                 return;
             // The active view can still be applying its stock selection or building the list LUT.
@@ -523,6 +508,7 @@ public final class InstrumentPanel implements Runnable {
         }
 
         void deactivate() {
+            select(null);
             if (listening) {
                 flow.getController().removeOutEventListener(this);
                 flow.getController().setOutEventMapping("selectionChanged", mapping);
@@ -530,6 +516,7 @@ public final class InstrumentPanel implements Runnable {
             }
             pendingChoice = null;
             offroadChoice = null;
+            waitingForChoices = false;
             fallbackIndex = -1;
         }
 
@@ -544,12 +531,17 @@ public final class InstrumentPanel implements Runnable {
                 CloneData d = (CloneData) owned.lastElement();
                 owned.removeElementAt(owned.size() - 1);
                 displays.remove(d.widgets[0]);
-                owner.hmiInstrumentDestroy(d, alreadyDeinit && masters.contains(d.widgets[0]));
+                destroy(d, alreadyDeinit && masters.contains(d.widgets[0]));
             }
         }
 
+        private void destroy(CloneData data, boolean alreadyDeinitialized) {
+            if (sport) BuiltinInstrument.releaseSportStyle(data);
+            owner.hmiInstrumentDestroy(data, alreadyDeinitialized);
+        }
+
         void selected(String name, int index) {
-            if (!listening || pendingChoice != null || !"selectionChanged".equals(name) || index < 0)
+            if (!listening || waitingForChoices || pendingChoice != null || !"selectionChanged".equals(name) || index < 0)
                 return;
             // The vertical outline reports an absolute index. Other outlines report an enabled index.
             if (flow.get_outline() != FlowListModel.OUTLINE_VERTICAL) {
@@ -571,8 +563,7 @@ public final class InstrumentPanel implements Runnable {
                 return;
             if (!sport)
                 offroadChoice = m.get_name();
-            if (rememberChoice(choiceKey(), m.get_name()))
-                PatchLogger.PARAMETERS.info("GAUGES SELECT " + flow.get_name() + " " + m.get_name());
+            choices.remember(choiceKey(), m.get_name());
         }
 
         public void outListItemEventFired(String n, int a, int b, int c, int d, String s, long id) {

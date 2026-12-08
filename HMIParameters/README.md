@@ -11,10 +11,12 @@ Adds gauges to the MIB2 STD2 Sport and Off-road screens.
 
 Valid transmission temperature readings below the scale minimum remain visible. The needle stays at the start of the scale. An unavailable reading shows `- - -`.
 
-Built-in and compatible external instruments hold the last valid reading for
-five seconds from its original sample time. Each displayed field has its own
-timer. Repainting a gauge or receiving another snapshot of the same sample
-does not reset the timer.
+Battery voltage and transmission oil temperature keep the last valid reading
+for 30 seconds and allow up to 3 seconds of invalid or unavailable status.
+Torque and engine speed use a five-second freshness limit. External
+instruments can use the shared five-second hold per field measured from the
+original sample time. When the clock moves behind a stored timestamp, the
+corresponding built-in gauge waits for a new valid sample.
 
 Each tube keeps its selected gauge independently. The patch saves the selection to `/tsd/var/hmi-parameters.selection` after scrolling settles and restores it when Sport or Off-road opens, including when the HMI starts on that screen.
 
@@ -44,10 +46,18 @@ driver selects another one.
 
 Battery and gearbox icons align with the stock image widget where available. The Off-road gearbox reading is centered and includes a degree sign. Sport shows the gearbox temperature as three digits with leading zeroes.
 
+Sport gauges use the corresponding stock text box, icon position and font.
+Values keep the stock font size when the displayed text fits. When the
+stock widget indicates seven-segment formatting, the patch uses the
+firmware's digit glyphs over an unlit background. VW uses four digits for
+engine speed, including leading zeroes. Amundsen uses as many digits as needed.
+
 The needle and value turn red from 5000 RPM for diesel engines or 6000 RPM for petrol engines. Battery voltage turns red at or below 11.5 V (11.8 V with fresh, positive engine RPM) or at or above 15.2 V. The gearbox oil, coolant, and engine oil temperature limits are 135 °C, 115 °C, and 125 °C respectively, with red shown above the limit.
 
-The build embeds the PNG assets from `resources/hmi/gauges` and verifies the gauge layout and thresholds.
+The build embeds the PNG assets from `artwork/` and verifies the gauge layout and thresholds.
+
+Sport layout comparisons for [battery voltage](docs/sport-battery-before-after.jpg) and [transmission oil temperature](docs/sport-gearbox-before-after.jpg).
 
 Build from the [project root](../README.md#build-with-docker) using the `parameters` option. Add `dist/HMIParameters.jar` to the HMI's `-Xbootclasspath/p` and restart the HMI.
 
-Search `sloginfo` for `[HMIParameters]`. Enable `-Dhmi.log.level=DEBUG` to capture DSI details and gauge selection restores in the [shared log](../README.md#logging).
+Search `sloginfo` for `[HMIParameters]`. Enable `-Dhmi.log.level=DEBUG` to capture DSI details, signal hold transitions, Sport widget geometry and gauge selection restores in the [shared log](../README.md#logging).

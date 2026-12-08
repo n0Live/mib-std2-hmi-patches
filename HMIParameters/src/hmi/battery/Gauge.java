@@ -1,7 +1,6 @@
 package hmi.battery;
 
 import hmi.patches.log.PatchLogger;
-import hmi.parameters.ReadingHold;
 import java.util.Properties;
 import java.io.InputStream;
 import de.vw.mib.widgets.internal.ServiceManager;
@@ -64,12 +63,8 @@ final class Gauge {
     }
 
     int reading(long now) {
-        return index == 0 ? BatteryState.hundredths(now) : GaugeSignals.read(index, now);
-    }
-
-    int heldReading(ReadingHold hold, long now) {
-        double value = index == 0 ? BatteryState.heldHundredths(hold, now) : GaugeSignals.held(index, hold, now);
-        return Double.isNaN(value) ? -1 : (int) value;
+        // A DSI callback may publish a sample after the frame timestamp was captured.
+        return index == 0 ? BatteryState.hundredthsForDisplay(now) : GaugeSignals.readForDisplay(index, now);
     }
 
     int needle(int reading) {
