@@ -12,6 +12,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
+from tools.awd_inputs import native_source_hash
+from tools.awd_native import build_receiver
 
 
 ROOT = Path(__file__).resolve().parent
@@ -370,10 +372,17 @@ def build(selection, firmware):
 
 def build_awd_offroad(source, classes, firmware, common):
     resource = source / "resources" / "hmi" / "awd" / "native" / "awd-receiver"
-    audit = json.loads(resource.with_suffix(".manifest.json").read_text(encoding="utf-8"))
+    manifest = ROOT / "native" / "awd_receiver" / "awd-receiver.manifest.json"
+    audit = json.loads(manifest.read_text(encoding="utf-8"))
     binary = resource.read_bytes()
+    if audit.get("source_sha256") != native_source_hash(ROOT):
+        raise ValueError("J5 receiver sources changed. Rebuild and audit the embedded executable.")
     if len(binary) != audit["bytes"] or hashlib.sha256(binary).hexdigest() != audit["sha256"]:
         raise ValueError("Embedded native receiver differs from the audited build")
+    print("Rebuilding and comparing the J5 executable", flush=True)
+    rebuilt = build_receiver(ROOT, classes.parent / "receiver-build")
+    if rebuilt.read_bytes() != binary:
+        raise ValueError("Rebuilt J5 receiver differs from the embedded executable. Use the project Docker image.")
     api_sources = ROOT / "HMIParameters" / "src" / "hmi" / "parameters"
     api = classes.parent / "instrument-api"
     api.mkdir(parents=True)
@@ -384,12 +393,12 @@ def build_awd_offroad(source, classes, firmware, common):
     tools = classes.parent / "tools"
     tools.mkdir()
     run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
-                  source / "tools" / "PatchBoot.java", source / "tests" / "VerifyBoot.java",
-                  source / "tools" / "PrepareDrivetrain.java")
+                  ROOT / "tools" / "PatchAwdBoot.java", source / "tests" / "VerifyBoot.java",
+                  ROOT / "tools" / "PrepareDrivetrain.java")
     run_java_tool("java", "-Djava.awt.headless=true", "-cp", tools, "PrepareDrivetrain",
                   source / "artwork" / "drivetrain-body.png", source / "artwork" / "front-wheel.png",
                   classes / "hmi" / "awd")
-    run_java_tool("java", "-cp", tools, "PatchBoot", firmware, classes)
+    run_java_tool("java", "-cp", tools, "PatchAwdBoot", firmware, classes)
 
 
 def verify_awd_jar(jar, firmware, work):

@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 from elftools.elf.elffile import ELFFile
+from awd_inputs import native_source_hash
 
 LIBC_SHA='bb2d030fb7ecb409e2f61cb66e6fa88c0d584515f62a29d767801288f98d1f7d'
 
@@ -49,6 +50,7 @@ def audit(program,libc):
         assert len(raw)<131072
         assert b'AWD_SIM_' not in raw and b'"simulation"' not in raw
         return dict(file=str(program),sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),
+                    source_sha256=native_source_hash(Path(__file__).resolve().parents[1]),
                     architecture='ARMv7 little endian, soft float',interpreter=interp,
                     needed=needed,imports=imports,libc_sha256=LIBC_SHA,
                     relocation_types=sorted(set(relocations)),entry=hex(elf['e_entry']),

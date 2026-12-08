@@ -124,7 +124,7 @@ int ar_ram_update(struct ar_state *s, unsigned id, const struct ar_ram *a, const
         !equal(a->promoted,b->promoted,8)) { ++s->torn_ram; return 0; }
     if (!ar_crc_valid(id,a->promoted)) { ++s->crc_failed; return 0; }
     if (!c->primed) {
-        c->primed = 1; c->baseline_tick = a->tick; memcpy(c->baseline,a->promoted,8);
+        c->primed = 1; c->baseline_tick = a->tick;
         return 0; /* Retained startup RAM is never advertised as fresh. */
     }
     if (a->tick == c->baseline_tick) return 0;

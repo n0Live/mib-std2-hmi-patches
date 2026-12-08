@@ -92,7 +92,6 @@ public final class OffroadInstruments implements InstrumentProvider {
 
         public Display mount(CloneData data, ListItemModel template, final AbstractViewHandler owner,
                              boolean sport, boolean master) {
-            AwdTelemetry.start();
             ListItem list = (ListItem)data.widgets[0];
             TextAreaModel stockValue = null;
             InstrumentsModel frame = null;
@@ -156,7 +155,16 @@ public final class OffroadInstruments implements InstrumentProvider {
             for (int i = old.length; i < all.length; i++) all[i].init(list.getView());
             list.setChildren(all);
             if (!master) for (int i = old.length; i < all.length; i++) all[i].activate();
-            return new Display() {
+            return new SelectionAware() {
+                private boolean active;
+
+                public void selected(boolean selected) {
+                    if (active == selected) return;
+                    AwdTelemetry.selected(selected);
+                    if (grade && PatchLogger.isDebug()) HmiTiming.selected(selected);
+                    active = selected;
+                }
+
                 public void update(long now, ReadingHold readings) {
                     AwdTelemetry.Reading reading = AwdTelemetry.current();
                     if (grade) {
@@ -169,7 +177,7 @@ public final class OffroadInstruments implements InstrumentProvider {
                         color(labels[0],pitchHeld ? UNIT : Color.WHITE);
                         String text=gradeText(pitch.value,decimal());
                         set(labels[0],text);
-                        if (PatchLogger.isDebug()) {
+                        if (active && PatchLogger.isDebug()) {
                             AwdTelemetry.displaySources(now,pitch.source,pitchHeld,roll.source,rollHeld);
                             HmiTiming.note(now,pitch,text);
                         }

@@ -106,6 +106,30 @@ class ProcessTests(unittest.TestCase):
         self.assertFalse(list(Path('/tmp').glob(Path(self.prefix).name+'-events-*.ndjson')))
         self.assertLessEqual(state['allrad']['observations'],seen+1)
 
+    def test_watchdog_ends_a_receiver_that_cannot_publish(self):
+        self.launch(AWD_SIM_STALL='1')
+        state=self.wait_for(lambda d:d['sequence']>=1)
+        self.process.communicate(timeout=4)
+        self.assertEqual(self.process.returncode,-signal.SIGALRM)
+        self.assertEqual(read_slots(self.prefix)['pid'],state['pid'])
+        self.assertTrue(Path(self.prefix+'-pid').exists())
+
+    def test_reference_reader_expires_moving_grade(self):
+        self.launch()
+        state=self.wait_for(lambda d:d['sequence']>=1)
+        self.process.communicate(timeout=4)
+        state['moving_grade'].update(fresh=True,age_ms=0,sine_ppm=10000)
+        for suffix in ('-state-0.json','-state-1.json'):
+            Path(self.prefix+suffix).write_text(json.dumps(state))
+        reader=SnapshotReader(self.prefix)
+        self.assertFalse(reader.poll(now=1)['moving_grade']['fresh'])
+        state['sequence']+=1
+        Path(self.prefix+'-state-0.json').write_text(json.dumps(state))
+        self.assertTrue(reader.poll(now=2)['moving_grade']['fresh'])
+        expired=reader.poll(now=2.6)['moving_grade']
+        self.assertFalse(expired['fresh'])
+        self.assertIsNone(expired['sine_ppm'])
+
     def test_bad_profile_stops_before_polling(self):
         self.launch(debug=True, AWD_SIM_BAD_PROFILE='1')
         _,stderr=self.process.communicate(timeout=3)

@@ -30,6 +30,8 @@ struct timespec { long tv_sec; long tv_nsec; };
 #define SIGINT 2
 #define SIGTERM 15
 #define SIGHUP 1
+#define SIGALRM 14
+#define SIG_DFL ((void (*)(int))0)
 #define SIG_IGN ((void (*)(int))1)
 int open(const char *, int, ...);
 int close(int);
@@ -41,6 +43,7 @@ int clock_gettime(int, struct timespec *);
 int nanosleep(const struct timespec *, struct timespec *);
 typedef void (*ar_signal_handler)(int);
 ar_signal_handler signal(int, ar_signal_handler);
+unsigned alarm(unsigned);
 int snprintf(char *, size_t, const char *, ...);
 int vsnprintf(char *, size_t, const char *, __builtin_va_list);
 int strcmp(const char *, const char *);

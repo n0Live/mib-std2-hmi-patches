@@ -7,7 +7,7 @@ import jdk.internal.org.objectweb.asm.*;
 import jdk.internal.org.objectweb.asm.tree.*;
 
 /** Preserve stock MIBMain and insert one guarded, asynchronous startup call. */
-public final class PatchBoot implements Opcodes {
+public final class PatchAwdBoot implements Opcodes {
     public static void main(String[] args) throws Exception {
         String entry = "de/vw/mib/MIBMain.class";
         ClassNode node = new ClassNode(ASM5);

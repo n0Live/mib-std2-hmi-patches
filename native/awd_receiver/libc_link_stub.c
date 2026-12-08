@@ -5,4 +5,4 @@
 STUB(_init_libc) STUB(exit) STUB(strlen) STUB(write) STUB(strcmp) STUB(strtoul)
 STUB(getpid) STUB(snprintf) STUB(vsnprintf) STUB(open) STUB(close)
 STUB(clock_gettime) STUB(nanosleep) STUB(unlink) STUB(read) STUB(ThreadCtl)
-STUB(mmap_device_io) STUB(signal) STUB(memset) STUB(memcpy) STUB(__aeabi_uldivmod)
+STUB(mmap_device_io) STUB(signal) STUB(alarm) STUB(memset) STUB(memcpy) STUB(__aeabi_uldivmod)

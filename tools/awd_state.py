@@ -17,10 +17,11 @@ CHANNEL_FIELDS = {
             'asr_request','msr_request','ebv_intervention','eds_intervention','esp_intervention'],
     'parameters': ['teeth_raw','circumference_mm_raw','circumference_quality_raw'],
     'slope': ['grade_percent','quality_raw'],
+    'moving_grade': ['sine_ppm'],
     'esp_inertial': ['lateral_g','longitudinal_mps2','yaw_rate_magnitude_deg_s','yaw_sign_raw',
                      'yaw_quality_raw','lateral_quality_raw','longitudinal_quality_raw','standstill_raw'],
 }
-OPTIONAL_CHANNELS = {'slope', 'esp_inertial'}
+OPTIONAL_CHANNELS = {'slope', 'esp_inertial', 'moving_grade'}
 
 
 def read_slots(prefix):

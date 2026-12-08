@@ -10,6 +10,9 @@
 #define AR_LOG_LIMIT 1048576U
 #endif
 #define STATE_CAP 4096U
+#ifndef AWD_WATCHDOG_SECONDS
+#define AWD_WATCHDOG_SECONDS 12
+#endif
 static volatile int stop_signal;
 static struct ar_state state;
 static char snapshot[STATE_CAP];
@@ -220,9 +223,11 @@ static int claim(void) {
     return file_write("pid",text,(unsigned)n,1);
 }
 static int run(unsigned duration) {
-    ar_u64 now=0,began=0,last,next_publish,next_guard,until,last_inertial_log=0;
+    ar_u64 now=0,began=0,last,next_publish,next_guard,until,last_inertial_log=0,next_watchdog;
     ar_u32 seq=0,round=0;
     int result=0; unsigned i;
+    signal(SIGALRM,SIG_DFL);
+    alarm(AWD_WATCHDOG_SECONDS);
     if(claim()!=0) { diagnostic("STOP: output pid marker already exists or cannot be created.\n"); return 20; }
     signal(SIGHUP,SIG_IGN);
     ar_init(&state);
@@ -233,10 +238,14 @@ static int run(unsigned duration) {
     if(debug && log_open()!=0) diagnostic("Event logging unavailable; receiver continues.\n");
     signal(SIGINT,request_stop); signal(SIGTERM,request_stop);
     if(publish(now,began,seq++,1)!=0) { result=24;goto cleanup; }
-    next_publish=now+100000000ULL;next_guard=now+1000000000ULL;
+    next_publish=now+100000000ULL;next_guard=next_watchdog=now+1000000000ULL;
     while(!stop_signal) {
         ar_u32 a[5],b[5]; unsigned batch=0;
         if(monotonic(&now)!=0 || now<last) { result=25;break; }
+#ifdef AWD_HOST
+        if(getenv("AWD_SIM_STALL") && now-began>=300000000ULL)
+            for(;;) sleep_us(1000000);
+#endif
         last=now;
         if(duration && now-began>=(ar_u64)duration*1000000000ULL)break;
         if(now>=next_guard) {
@@ -275,6 +284,11 @@ static int run(unsigned duration) {
         if(monotonic(&now)!=0) { result=25;break; }
         if(now>=next_publish) {
             if(publish(now,began,seq++,1)!=0) { result=24;break; }
+            /* Only successful publication can extend this process's deadline. */
+            if(now>=next_watchdog) {
+                alarm(AWD_WATCHDOG_SECONDS);
+                next_watchdog=now+1000000000ULL;
+            }
             next_publish=now+100000000ULL;
             if(file_exists("stop"))break;
         }
@@ -289,6 +303,7 @@ cleanup:
     }
     file_remove("pid");file_remove("stop");
     diagnostic(result?"STOP: receiver failed.\n":"Receiver stopped.\n");
+    alarm(0);
     return result;
 }
 int main(int argc,char **argv) {

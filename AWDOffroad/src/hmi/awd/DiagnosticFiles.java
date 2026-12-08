@@ -10,9 +10,9 @@ import hmi.patches.log.PatchLogger;
 
 /** Flat files only: QNX /tmp is shared memory and need not support rename/mkdir. */
 final class DiagnosticFiles {
-    static final String SHA256 = "a5089269d7fb7fd4324066efbea1ab1f721da8a0c84218d90a48985bca82e7da";
-    static final int BINARY_SIZE = 27944;
-    static final long BINARY_CRC = 834508750L;
+    static final String SHA256 = "de8d34d470dd1923942c6658056c54ea027a910cc547526f65898709730b2f55";
+    static final int BINARY_SIZE = 28168;
+    static final long BINARY_CRC = 1013728945L;
     static final int LOG_LIMIT = 32768;
     final File root;
     private int slot;
@@ -94,18 +94,35 @@ final class DiagnosticFiles {
         return data.length == BINARY_SIZE && crc.getValue() == BINARY_CRC;
     }
 
-    static void extract(InputStream resource, File destination) throws IOException {
+    static File extract(InputStream resource, File destination) throws IOException {
         if (resource == null) throw new IOException("Embedded receiver missing");
         byte[] data = read(resource, BINARY_SIZE);
         if (!valid(data)) throw new IOException("Embedded receiver checksum mismatch");
-        if (destination.exists()) {
-            if (!valid(read(destination, BINARY_SIZE)))
-                throw new IOException("Existing J5 executable checksum mismatch; not overwritten");
-            return;
+        if (!destination.createNewFile()) {
+            if (matches(destination)) return destination;
+            File parent = destination.getParentFile();
+            String prefix = destination.getName() + "-";
+            String[] names = parent.list();
+            for (int i = 0; names != null && i < names.length; i++) {
+                if (!names[i].startsWith(prefix) || !names[i].endsWith(".elf")) continue;
+                File copy = new File(parent, names[i]);
+                if (matches(copy)) return copy;
+            }
+            // A previous HMI may have interrupted extraction. Leave its path alone.
+            destination = File.createTempFile(prefix, ".elf", parent);
         }
-        // No replacement of an executable that might still be running after HMI restart.
-        if (!destination.createNewFile()) throw new IOException("J5 executable appeared during extraction");
-        write(destination, data, false);
-        if (!valid(read(destination, BINARY_SIZE))) throw new IOException("J5 executable read-back failed");
+        boolean verified = false;
+        try {
+            write(destination, data, false);
+            if (!matches(destination)) throw new IOException("J5 executable read-back failed");
+            verified = true;
+            return destination;
+        } finally {
+            if (!verified) destination.delete();
+        }
+    }
+
+    private static boolean matches(File path) throws IOException {
+        return path.length() == BINARY_SIZE && valid(read(path, BINARY_SIZE));
     }
 }

@@ -9,22 +9,33 @@ import hmi.patches.log.PatchLogger;
 /** Reads the receiver's alternating RAM snapshots off the HMI thread. */
 final class AwdTelemetry implements Runnable {
     private static final long HEARTBEAT_LIMIT_MS = 2000;
-    private static final File SLOT_0 = new File("/tmp/awd-state-0.json");
-    private static final File SLOT_1 = new File("/tmp/awd-state-1.json");
+    private static final File TEMPORARY = new File("/tmp");
     private static boolean started;
+    private static int activeInstruments;
     private static volatile Reading reading;
     private static volatile AttitudeSample grade=AttitudeSample.MISSING, roll=AttitudeSample.MISSING;
     private static String lastGradeSource, lastRollSource;
     private static boolean lastHeld, lastRollHeld;
     private static final StringBuffer sourceChanges = new StringBuffer();
 
-    static synchronized void start() {
-        if (started) return;
-        Thread thread = new Thread(new AwdTelemetry(), "AWD-snapshots");
-        thread.setDaemon(true);
-        thread.setPriority(Thread.MIN_PRIORITY);
-        thread.start();
-        started = true;
+    static synchronized void selected(boolean selected) {
+        if (!selected) {
+            --activeInstruments;
+            return;
+        }
+        if (!started) {
+            Thread thread = new Thread(new AwdTelemetry(), "AWD-snapshots");
+            thread.setDaemon(true);
+            thread.setPriority(Thread.MIN_PRIORITY);
+            thread.start();
+            started = true;
+        }
+        ++activeInstruments;
+        AwdTelemetry.class.notifyAll();
+    }
+
+    private static synchronized void awaitSelection() throws InterruptedException {
+        while (activeInstruments == 0) AwdTelemetry.class.wait();
     }
 
     static Reading current() { return reading; }
@@ -52,35 +63,40 @@ final class AwdTelemetry implements Runnable {
 
     public void run() {
         Heartbeat heartbeat = new Heartbeat();
+        SnapshotSlots slots = new SnapshotSlots(TEMPORARY);
         boolean debug = PatchLogger.isDebug();
-        DiagnosticFiles diagnostics = debug ? new DiagnosticFiles(new File("/tmp")) : null;
-        DiagnosticFiles timingFiles = debug ? new DiagnosticFiles(new File("/tmp")) : null;
+        DiagnosticFiles diagnostics = debug ? new DiagnosticFiles(TEMPORARY) : null;
+        DiagnosticFiles timingFiles = debug ? new DiagnosticFiles(TEMPORARY) : null;
         HmiTiming.enable(debug);
         long lastTiming = 0;
-        while (true) {
-            Snapshot snapshot = newer(read(SLOT_0), read(SLOT_1));
-            long now = System.currentTimeMillis();
-            reading = heartbeat.accept(snapshot, now);
-            updateAttitude(reading,now);
-            if (debug) {
-                if (now < lastTiming || now - lastTiming >= 2000) {
-                    try { logTiming(timingFiles,now,snapshot,reading); }
-                    catch (IOException unavailable) { /* Keep consuming snapshots. */ }
-                    lastTiming = now;
+        try {
+            for (;;) {
+                awaitSelection();
+                Snapshot snapshot = slots.read();
+                long now = System.currentTimeMillis();
+                reading = heartbeat.accept(snapshot, now);
+                updateAttitude(reading,now);
+                if (debug) {
+                    if (now < lastTiming || now - lastTiming >= 2000) {
+                        try { logTiming(timingFiles,now,snapshot,reading); }
+                        catch (IOException unavailable) { /* Keep consuming snapshots. */ }
+                        lastTiming = now;
+                    }
+                    String changes = takeSourceChanges();
+                    if (changes != null) {
+                        try { diagnostics.appendLog("attitude", changes); }
+                        catch (IOException unavailable) { /* Keep consuming snapshots. */ }
+                    }
                 }
-                String changes = takeSourceChanges();
-                if (changes != null) {
-                    try { diagnostics.appendLog("attitude", changes); }
-                    catch (IOException unavailable) { /* Diagnostics must not interrupt snapshot updates. */ }
-                }
+                Thread.sleep(125);
             }
-            try { Thread.sleep(125); }
-            catch (InterruptedException stop) {
-                HmiTiming.enable(false);
-                reading=null;
-                grade=roll=AttitudeSample.MISSING;
-                return;
-            }
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+        } finally {
+            HmiTiming.enable(false);
+            reading=null;
+            grade=roll=AttitudeSample.MISSING;
+            synchronized (AwdTelemetry.class) { started=false; }
         }
     }
 
@@ -107,22 +123,11 @@ final class AwdTelemetry implements Runnable {
         if (reading!=null && reading.stationary && !Double.isNaN(reading.estimatedGrade(now)))
             grade=grade.accept(reading.estimatedGrade(now),reading.estimateTime(),"esp_stopped",now);
         else if (!Double.isNaN(direct)) grade=grade.accept(direct,reading.gradeTime(),"motor16",now);
-        else if (reading!=null) grade=grade.accept(reading.estimatedGrade(now),reading.estimateTime(),
-                reading.snapshot.movingGrade==null ? "esp" : "esp_j5",now);
+        else if (reading!=null) grade=grade.accept(reading.estimatedGrade(now),reading.estimateTime(),"esp_j5",now);
         else grade=grade.visible(now);
 
         if (reading!=null) roll=roll.accept(reading.estimatedRoll(now),reading.rollTime(),"esp",now);
         else roll=roll.visible(now);
-    }
-
-    private static Snapshot read(File file) {
-        try {
-            return new Snapshot(new String(DiagnosticFiles.read(file, 8192), "UTF-8"));
-        } catch (IOException incomplete) {
-            return null;
-        } catch (RuntimeException invalid) {
-            return null;
-        }
     }
 
     static Snapshot newer(Snapshot a, Snapshot b) {
@@ -154,6 +159,8 @@ final class AwdTelemetry implements Runnable {
                     roll.clear();
                 }
                 if (next.running) {
+                    next.bankGravity = next.wheelReference = Double.NaN;
+                    next.rollAt = 0;
                     speeds.observe(next);
                     roll.observe(next, sameInstance ? last : null, speeds, now);
                     terrain.observe(next, speeds, now);
@@ -427,20 +434,14 @@ final class AwdTelemetry implements Runnable {
         }
     }
 
-    /** Integrate longitudinal specific force and subtract the signed change of
-     * speed over the same interval. Both channels use the M30 millisecond clock. */
+    /** Reads J5's moving estimate and smooths longitudinal acceleration at a confirmed stop. */
     private static final class RoadGrade {
-        final long[] ticks = new long[20];
-        final double[] accel = new double[20], velocity = new double[20];
-        int count, direction;
         long at;
         double result = Double.NaN;
-        Channel pending;
-        int pendingDir;
         boolean stationary;
         long stationaryTick;
 
-        void clear() { count=0; direction=0; pending=null; result=Double.NaN; stationary=false; }
+        void clear() { result=Double.NaN; stationary=false; }
 
         void observe(Snapshot s, SpeedHistory speeds, long now) {
             Channel imu=s.longitudinal;
@@ -456,20 +457,11 @@ final class AwdTelemetry implements Runnable {
                 observeStopped(imu);
                 return;
             }
-            if (stationary) clear();
+            clear();
             if (s.movingGrade!=null) {
                 result=s.movingGrade.usable(now) ? percent(s.movingGrade.values[0]/1000000) : Double.NaN;
                 at=s.movingGrade.sampledAt;
-                return;
             }
-            if (pending!=null && pending.usable(now)) append(pending,pendingDir,speeds);
-            pending=null;
-            if (!imu.usable(now) || imu.tick<0) return;
-            int dir=s.wheels!=null && s.wheels.usable(now) ? s.direction : 0;
-            if (imu.tick > s.speed.tick) {
-                pending=imu;
-                pendingDir=dir;
-            } else append(imu,dir,speeds);
         }
 
         void observeStopped(Channel imu) {
@@ -484,35 +476,6 @@ final class AwdTelemetry implements Runnable {
             } else result+=(percent-result)*dt/(1600.0+dt);
             stationary=true;
             stationaryTick=imu.tick;
-            at=imu.sampledAt;
-        }
-
-        void append(Channel imu, int dir, SpeedHistory speeds) {
-            long t=imu.tick;
-            if (count>0 && ticks[count-1]==t) return;
-            double v=speeds.interpolate(t);
-            if (Double.isNaN(v)) return;
-            if (v>0 && dir==0) { clear(); return; }
-            if ((direction!=0 && dir!=0 && direction!=dir) ||
-                    (count>0 && (t<=ticks[count-1] || t-ticks[count-1]>400))) clear();
-            if (dir!=0) direction=dir;
-            int skip=0;
-            while (skip<count && (t-ticks[skip]>1200 || count-skip==ticks.length)) skip++;
-            if (skip>0) {
-                count-=skip;
-                System.arraycopy(ticks,skip,ticks,0,count);
-                System.arraycopy(accel,skip,accel,0,count);
-                System.arraycopy(velocity,skip,velocity,0,count);
-            }
-            ticks[count]=t; accel[count]=imu.values[0]; velocity[count++]=dir*v/3.6;
-            long duration=t-ticks[0];
-            // At a confirmed standstill a shorter IMU window suffices after a gap.
-            if (duration<750 && !(duration>=150 && v==0 && velocity[0]==0 && speeds.stoppedBefore(t))) return;
-            double integral=0;
-            for (int i=1; i<count; i++)
-                integral+=(accel[i]+accel[i-1])*0.5*(ticks[i]-ticks[i-1]);
-            double sine=(integral-1000*(velocity[count-1]-velocity[0]))/(9.80665*duration);
-            result=percent(sine);
             at=imu.sampledAt;
         }
 

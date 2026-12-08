@@ -3,6 +3,9 @@ package hmi.awd;
 import hmi.parameters.Instrument;
 import hmi.parameters.InstrumentProvider;
 import hmi.parameters.ReadingHold;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ServiceLoader;
 
 /** Checks the handoff between producer snapshots, the optional provider and display values. */
@@ -45,6 +48,8 @@ public final class VerifyOffroad {
                 + "\"abs_braking\":"+abs+",\"asr_request\":false,\"msr_request\":false,\"eds_intervention\":false,"
                 + "\"esp_intervention\":false,\"ebv_intervention\":false},"
                 + "\"esp_inertial\":{"+meta+",\"longitudinal_mps2\":"+longitudinal+inertia+"},"
+            + "\"moving_grade\":{\"observations\":"+step+",\"age_ms\":0,\"ttl_ms\":500,"
+                +"\"fresh\":true,\"sine_ppm\":50986},"
                 + "\"wheels\":{"+meta+",\"speed_kmh\":[null,null,null,null],"
                 + "\"direction_raw\":[3,3,"+direction+","+direction+"]}}");
     }
@@ -77,14 +82,16 @@ public final class VerifyOffroad {
         AwdTelemetry.Reading reading=null;
         for (int i=0; i<=10; i++)
             reading=heartbeat.accept(motion(i,direction,false),1000+i*125);
-        require(Math.abs(reading.estimatedGrade(2250)-5.105)<0.01,"signed acceleration compensation");
+        require(Math.abs(reading.estimatedGrade(2250)-5.105)<0.01,"signed J5 grade consumed");
         require(Double.isNaN(reading.estimatedGrade(2751)),"frozen estimate expires");
         reading=heartbeat.accept(motion(11,direction,true),2375);
         require(Double.isNaN(reading.estimatedGrade(2375)),"intervention resets window");
     }
 
     public static void main(String[] args) throws Exception {
+        checkSlotCache();
         HmiTiming.enable(true);
+        HmiTiming.selected(true);
         AttitudeSample j5=new AttitudeSample(1.2,1000,"esp_j5");
         HmiTiming.note(1020,j5,"+1.2%");
         HmiTiming.note(1021,j5,"+1.2%");
@@ -94,6 +101,13 @@ public final class VerifyOffroad {
         long[] timing=HmiTiming.read();
         require(timing[0]==2290 && timing[1]==770 && timing[2]==4 && timing[3]==3
                 && timing[4]==2 && timing[5]==1,"timing counts stalls, de-duplicates clones and ignores held data");
+        HmiTiming.selected(false);
+        HmiTiming.note(4000,j5,"+1.2%");
+        require(HmiTiming.read()[0] == -1 && HmiTiming.read()[2] == 4, "closed view is not a stall");
+        HmiTiming.selected(true);
+        HmiTiming.note(6000,j5,"+1.2%");
+        require(HmiTiming.read()[1] == 0 && HmiTiming.read()[2] == 1, "new view starts a fresh timing session");
+        HmiTiming.selected(false);
         HmiTiming.enable(false);
         HmiTiming.note(2500,j5,"+1.2%");
         require(HmiTiming.read()[2]==0,"timing disabled");
@@ -216,5 +230,28 @@ public final class VerifyOffroad {
                 && (dial[(dialSize*75/100*dialSize+dialSize/2)*4+3]&255) >= 240,
                 "bundled drivetrain artwork with transparent bezel surround");
         System.out.println("AWDOffroad instruments: provider, rounding, heartbeat, TTL and horizon checks passed");
+    }
+
+    private static void checkSlotCache() throws Exception {
+        Path root = Files.createTempDirectory("awd-snapshot-cache-");
+        Path zero = root.resolve("awd-state-0.json");
+        Path one = root.resolve("awd-state-1.json");
+        try {
+            String first = "{\"schema\":1,\"pid\":8,\"started_monotonic_ms\":1000,"
+                    + "\"published_monotonic_ms\":1000,\"sequence\":0,\"running\":true}";
+            Files.write(zero,first.getBytes(StandardCharsets.UTF_8));
+            SnapshotSlots slots = new SnapshotSlots(root.toFile());
+            AwdTelemetry.Snapshot original = slots.read();
+            require(original != null && slots.read() == original, "unchanged slot reused");
+            String next = first.replace("\"sequence\":0", "\"sequence\":1");
+            Files.write(one,next.getBytes(StandardCharsets.UTF_8));
+            require(slots.read().sequence == 1, "newer slot selected");
+            Files.write(one,"{".getBytes(StandardCharsets.UTF_8));
+            require(slots.read() == original, "torn slot falls back to the other slot");
+        } finally {
+            Files.deleteIfExists(zero);
+            Files.deleteIfExists(one);
+            Files.delete(root);
+        }
     }
 }

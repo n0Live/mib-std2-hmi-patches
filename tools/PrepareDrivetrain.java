@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import javax.imageio.ImageIO;
 
-/** Packs the dial artwork as a centered RGBA texture for the QNX renderer. */
+/** Packs the AWD dial artwork as RGBA textures for the QNX renderer. */
 public final class PrepareDrivetrain {
     private static final int DIAL_TEXTURE=256;
     private static final int WHEEL_TEXTURE=64;

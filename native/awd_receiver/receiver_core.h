@@ -7,7 +7,7 @@ enum { AR_ALLRAD, AR_WHEELS, AR_ESP, AR_PARAMETERS, AR_INERTIAL, AR_SLOPE, AR_CO
 enum { AR_WHEEL_TTL_MS = 250, AR_PARAMETERS_TTL_MS = 3000, AR_SLOPE_TTL_MS = 3000 };
 struct ar_ram { ar_u32 tick; ar_u8 dlc, pending[8], promoted[8]; };
 struct ar_channel {
-    ar_u8 data[8], baseline[8];
+    ar_u8 data[8];
     ar_u32 source_tick, baseline_tick, observations, gap_mod16, repeated;
     ar_u64 observed_ns;
     int primed, seen;

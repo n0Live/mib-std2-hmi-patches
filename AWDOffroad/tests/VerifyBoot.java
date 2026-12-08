@@ -43,15 +43,15 @@ public final class VerifyBoot implements Opcodes {
         for (MethodNode method : changed.methods) {
             if (!method.name.equals("main")) continue;
             AbstractInsnNode[] prefix = method.instructions.toArray();
-            PatchBoot.require(prefix[0] instanceof LabelNode && prefix[1] instanceof MethodInsnNode
+            PatchAwdBoot.require(prefix[0] instanceof LabelNode && prefix[1] instanceof MethodInsnNode
                 && prefix[2] instanceof LabelNode && prefix[3].getOpcode() == GOTO
                 && prefix[4] instanceof LabelNode && prefix[5].getOpcode() == POP
                 && prefix[6] instanceof LabelNode, "Unexpected startup prefix");
             MethodInsnNode call = (MethodInsnNode)prefix[1];
-            PatchBoot.require(call.getOpcode() == INVOKESTATIC && call.owner.equals(HELPER)
+            PatchAwdBoot.require(call.getOpcode() == INVOKESTATIC && call.owner.equals(HELPER)
                 && call.name.equals("bootstrap") && call.desc.equals("()V"), "Wrong boot call");
             TryCatchBlockNode guard = method.tryCatchBlocks.get(0);
-            PatchBoot.require(guard.type.equals("java/lang/Throwable") && guard.start == prefix[0]
+            PatchAwdBoot.require(guard.type.equals("java/lang/Throwable") && guard.start == prefix[0]
                 && guard.end == prefix[2] && guard.handler == prefix[4]
                 && ((JumpInsnNode)prefix[3]).label == prefix[6], "Startup call not fully guarded");
             for (int i = 0; i < 7; i++) method.instructions.remove(prefix[i]);
@@ -62,7 +62,7 @@ public final class VerifyBoot implements Opcodes {
         byte[] restored = normalize(changed);
         // Constant-pool numbering can change after an ASM round trip. Compare every
         // field, method, instruction, operand, handler and debug entry by its value.
-        PatchBoot.require(found == 1 && trace(restored).equals(trace(stock)),
+        PatchAwdBoot.require(found == 1 && trace(restored).equals(trace(stock)),
             "Stock MIBMain changed beyond the single guarded hook");
         Class.forName("de.vw.mib.MIBMain", false, VerifyBoot.class.getClassLoader());
         System.setProperty("hmi.awd.enabled", "false");
@@ -89,7 +89,7 @@ public final class VerifyBoot implements Opcodes {
         Class<?> main = Class.forName("de.vw.mib.MIBMain", true, loader);
         main.getMethod("main", String[].class).invoke(null, (Object)new String[0]);
         for (int i = 0; i < 100 && System.getProperty(marker) == null; i++) Thread.sleep(10);
-        PatchBoot.require("yes".equals(System.getProperty(marker)), "Stock startup did not continue, missingHelper=" + missingHelper);
+        PatchAwdBoot.require("yes".equals(System.getProperty(marker)), "Stock startup did not continue, missingHelper=" + missingHelper);
     }
 
     static byte[] fakeRunnable(String marker) {

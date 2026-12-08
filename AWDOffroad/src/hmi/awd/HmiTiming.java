@@ -3,6 +3,7 @@ package hmi.awd;
 /** Counts completed instrument updates. The HMI caller only touches in-memory state. */
 final class HmiTiming {
     private static volatile boolean enabled;
+    private static int selected;
     private static long last=-1, maxGap, ticks, fresh, samples, changes, lastSample=-1;
     private static String lastText;
 
@@ -10,10 +11,22 @@ final class HmiTiming {
 
     static synchronized void enable(boolean active) {
         if (active==enabled) return;
+        enabled=active;
+        reset();
+    }
+
+    static synchronized void selected(boolean active) {
+        if (active) {
+            if (selected++ == 0) reset();
+        } else if (selected > 0 && --selected == 0) {
+            last = -1;
+        }
+    }
+
+    private static void reset() {
         last=lastSample=-1;
         maxGap=ticks=fresh=samples=changes=0;
         lastText=null;
-        enabled=active;
     }
 
     static void note(long now,AttitudeSample pitch,String text) {
@@ -21,7 +34,7 @@ final class HmiTiming {
     }
 
     private static synchronized void record(long now,AttitudeSample pitch,String text) {
-        if (!enabled) return;
+        if (!enabled || selected == 0) return;
         long gap=now-last;
         // Several cloned widgets can receive the same 250 ms panel update.
         if (last>=0 && gap>=0 && gap<100) return;

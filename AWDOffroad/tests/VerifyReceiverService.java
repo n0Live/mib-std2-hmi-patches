@@ -2,6 +2,8 @@ package hmi.awd;
 
 import java.io.*;
 import java.util.Vector;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import hmi.patches.log.PatchLogger;
 
 /** Host lifecycle tests use fake remote processes; no vehicle or MMIO required. */
@@ -18,8 +20,10 @@ public final class VerifyReceiverService {
         final InputStream out;
         final InputStream err;
         final int code;
-        int runningPolls;
-        boolean destroyed;
+        volatile int runningPolls;
+        volatile boolean destroyed;
+        boolean refuseCancellation;
+        final CountDownLatch cancelled = new CountDownLatch(1);
         FakeProcess(int code, int polls, byte[] output) {
             this.code = code;
             runningPolls = polls;
@@ -34,7 +38,11 @@ public final class VerifyReceiverService {
             if (runningPolls-- > 0) throw new IllegalThreadStateException();
             return code;
         }
-        public void destroy() { destroyed = true; runningPolls = 0; }
+        public void destroy() {
+            destroyed = true;
+            if (!refuseCancellation) runningPolls = 0;
+            cancelled.countDown();
+        }
     }
 
     static final class FakeHost implements ReceiverService.Host {
@@ -47,7 +55,12 @@ public final class VerifyReceiverService {
         int failCommand = -1;
         int hangs = -1;
         int receiverExit = 0;
+        int receiverPolls = 3;
+        String processListing = "";
         int sleeps;
+        FakeProcess timedOutLauncher;
+        boolean refuseCancellation, markerAfterTimeout, publishing;
+        int snapshots;
         FakeHost(File parent, String name) {
             root = new File(parent, name);
             memory = new File(root, "j5");
@@ -58,6 +71,10 @@ public final class VerifyReceiverService {
             return ReceiverService.class.getResourceAsStream("/hmi/awd/native/awd-receiver");
         }
         public Process exec(String[] command) throws IOException {
+            if (command[0].equals("/bin/pidin")) {
+                require("-F".equals(command[5]) && "%a|%n".equals(command[6]), "bounded identity query");
+                return new FakeProcess(0, 0, processListing.getBytes("UTF-8"));
+            }
             commands.addElement(command);
             int index = commands.size();
             require(command.length == 8 && command[0].equals("/bin/on") && command[2].equals("/net/J5")
@@ -73,12 +90,33 @@ public final class VerifyReceiverService {
             boolean receiver = command[6].equals("--run") || command[6].equals("--run-debug");
             int code = index == failCommand ? 7 : receiver ? receiverExit : 0;
             byte[] output = noisy ? new byte[100000] : "diagnostic output\n".getBytes("UTF-8");
-            last = new FakeProcess(code, index == hangs ? 10000 : receiver ? 3 : 0, output);
+            last = new FakeProcess(code, index == hangs ? 10000 : receiver ? receiverPolls : 0, output);
+            if (index == hangs) {
+                timedOutLauncher = last;
+                last.refuseCancellation = refuseCancellation;
+            }
             return last;
         }
         public void sleep(int milliseconds) throws InterruptedException {
             sleeps++;
             if (lateJ5) { memory.mkdir(); lateJ5 = false; }
+            if (milliseconds >= 5000 && timedOutLauncher != null) {
+                require(timedOutLauncher.cancelled.await(2, TimeUnit.SECONDS), "timed-out launcher cancellation ran");
+                if (markerAfterTimeout) {
+                    try {
+                        DiagnosticFiles.write(new File(root,"awd-pid"),
+                                "42\nawd-receiver-v1\n".getBytes("UTF-8"),false);
+                    } catch (IOException error) { throw new AssertionError(error); }
+                    markerAfterTimeout = false;
+                }
+            }
+            if (publishing && milliseconds == 1000) {
+                try {
+                    String sample = "{\"schema\":1,\"started_monotonic_ms\":1000,\"pid\":42,\"running\":true,"
+                            + "\"sequence\":" + ++snapshots + ",\"published_monotonic_ms\":" + (1000+snapshots*100) + "}";
+                    DiagnosticFiles.write(new File(root,"awd-state-0.json"),sample.getBytes("UTF-8"),false);
+                } catch (IOException error) { throw new AssertionError(error); }
+            }
             Thread.yield();
         }
         void run() { new ReceiverService(this, root, memory, 0).run(); }
@@ -136,9 +174,14 @@ public final class VerifyReceiverService {
         require(resource.commands.isEmpty() && resource.memory.list().length == 0, "corrupt resource never executed");
         FakeHost existing = new FakeHost(parent, "bad-existing");
         File corrupt = new File(existing.memory,receiverName);
-        DiagnosticFiles.write(corrupt, new byte[] {1}, false);
-        existing.run(); existing.phase("failed");
-        require(existing.commands.isEmpty() && corrupt.length() == 1, "existing corrupt binary not overwritten");
+        DiagnosticFiles.write(corrupt, new byte[0], false);
+        existing.run(); existing.phase("exited");
+        require(existing.commands.size() == 3 && corrupt.length() == 0, "interrupted binary preserved and recovered");
+        String fallback = ((String[])existing.commands.lastElement())[5];
+        require(fallback.startsWith("/dev/shmem/" + receiverName + "-") && fallback.endsWith(".elf"),
+                "alternate verified executable used");
+        existing.run();
+        require(fallback.equals(((String[])existing.commands.lastElement())[5]), "alternate executable reused");
         for (int failed = 1; failed <= 2; failed++) {
             FakeHost host = new FakeHost(parent, "failed-" + failed);
             host.failCommand = failed;
@@ -148,6 +191,7 @@ public final class VerifyReceiverService {
         FakeHost timeout = new FakeHost(parent, "timeout");
         timeout.hangs = 2;
         timeout.run(); timeout.phase("failed");
+        require(timeout.last.cancelled.await(2, TimeUnit.SECONDS), "self-test cancellation ran");
         require(timeout.last.destroyed && timeout.commands.size() == 2, "self-test timeout prevents run");
         FakeHost missing = new FakeHost(parent, "missing-pass");
         DiagnosticFiles.write(new File(missing.root, "awd-jar-check-selftest.txt"),
@@ -186,6 +230,48 @@ public final class VerifyReceiverService {
         DiagnosticFiles.write(marker, "42\nawd-receiver-v1\n".getBytes("UTF-8"),false);
         new ReceiverService(recovered,recovered.root,recovered.memory,0,1,proc).run();
         require(marker.exists() && recovered.commands.size()==3,"live J5 PID preserved");
+        recovered.processListing = "pid|name\n42@J5|/bin/another-service\n";
+        new ReceiverService(recovered,recovered.root,recovered.memory,0,1,proc).run();
+        require(!marker.exists() && recovered.commands.size()==6,"reused PID did not block startup");
+        require(!ReceiverService.differentExecutable("42","42@J5|/dev/shmem/awd-receiver-old\n"),
+                "known receiver executable preserved");
+        FakeHost stalled = new FakeHost(parent,"stalled");
+        stalled.receiverPolls = 10;
+        stalled.receiverExit = 142;
+        stalled.run();
+        stalled.phase("failed");
+        Thread.sleep(100);
+        File log = new File(stalled.root, "awd-jar-log-0.txt");
+        require(new String(DiagnosticFiles.read(log, 32768), "UTF-8").indexOf("heartbeat_stalled") >= 0,
+                "launcher alive but stalled heartbeat diagnosed");
+        require(!stalled.last.destroyed, "supervisor does not kill based on PID");
+        FakeHost stuck = new FakeHost(parent,"stuck-launcher");
+        stuck.hangs = 3;
+        new ReceiverService(stuck,stuck.root,stuck.memory,0,2,null).run();
+        stuck.phase("exited");
+        require(stuck.timedOutLauncher.destroyed && stuck.commands.size()==6, "stuck launcher cancelled and retried");
+
+        FakeHost unreaped = new FakeHost(parent,"unreaped-launcher");
+        unreaped.hangs = 3;
+        unreaped.refuseCancellation = true;
+        new ReceiverService(unreaped,unreaped.root,unreaped.memory,0,3,null).run();
+        unreaped.phase("launcher_unreaped");
+        require(unreaped.timedOutLauncher.destroyed && unreaped.commands.size()==3, "only one unreturned launcher allowed");
+
+        FakeHost lateOwner = new FakeHost(parent,"late-owner");
+        lateOwner.hangs = 3;
+        lateOwner.markerAfterTimeout = true;
+        new ReceiverService(lateOwner,lateOwner.root,lateOwner.memory,0,2,null).run();
+        lateOwner.phase("external_unverified");
+        require(lateOwner.commands.size()==3 && new File(lateOwner.root,"awd-pid").exists(),
+                "late remote child prevents another launch");
+
+        FakeHost healthy = new FakeHost(parent,"healthy-launcher");
+        healthy.receiverPolls = 45;
+        healthy.publishing = true;
+        healthy.run();
+        healthy.phase("exited");
+        require(!healthy.last.destroyed && healthy.snapshots==45, "advancing receiver survives the launch timeout");
         FakeHost retry = new FakeHost(parent, "transient-startup");
         retry.failCommand=1;
         new ReceiverService(retry,retry.root,retry.memory,0,2,null).run();
