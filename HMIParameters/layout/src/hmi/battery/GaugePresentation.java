@@ -65,6 +65,16 @@ final class GaugePresentation {
         if (gauge == Gauge.RPM || gauge == Gauge.BATTERY || gauge == Gauge.GEARBOX) {
             tintValue(label, isRed(gauge, raw, now));
         }
+        if (sport) {
+            String shown = SportStyle.sevenSegment(gauge, raw, fahrenheit, label);
+            if (shown == null) shown = plainText(gauge, raw, fahrenheit, true);
+            SportStyle.fit(gauge, label, shown);
+            return shown;
+        }
+        return plainText(gauge, raw, fahrenheit, false);
+    }
+
+    private static String plainText(Gauge gauge, int raw, boolean fahrenheit, boolean sport) {
         String number = gauge.text(raw, fahrenheit);
         if (gauge != Gauge.GEARBOX || raw < 0) return number;
         if (!sport) return number + "\u00b0";
