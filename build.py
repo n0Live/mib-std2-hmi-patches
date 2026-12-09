@@ -17,6 +17,7 @@ from tools.awd_native import build_receiver
 
 
 ROOT = Path(__file__).resolve().parent
+TOOLS = ROOT / "tools"
 CACHE = ROOT / ".cache"
 PROJECTS = {
     "parameters": "HMIParameters",
@@ -31,7 +32,7 @@ SUPPORTED_JAR_CONTENT = {
     "126c3fcc9b56cc6f72d8f27675c988fe79963cb05902ae115e3e8e01db4a8af3",  # jxe2jar output
     "5eebe0669f2a883a700cdc672f56059725ae49a6b685195baaf75a3d4e06f5ad",  # P0480T JAR
 }
-CONVERTER = ROOT / "tools" / "jxe2jar" / "jxe2jar.py"
+CONVERTER = TOOLS / "jxe2jar" / "jxe2jar.py"
 WHEEL_CLASSES = {
     "de/vw/mib/asl/internal/car/climate/ClimateMainController.class",
     "de/vw/mib/asl/internal/car/personal/ASLTargetPersonalisation.class",
@@ -99,7 +100,7 @@ def build_project(project, firmware, work, common):
         tools = classes.parent / "tools"
         tools.mkdir()
         run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
-                      ROOT / "tools" / "PatchOptionalClasses.java")
+                      TOOLS / "PatchOptionalClasses.java")
         run_java_tool("java", "-cp", tools, "PatchOptionalClasses", project, firmware, classes)
 
     if project == "WheelHeatMemory":
@@ -107,7 +108,7 @@ def build_project(project, firmware, work, common):
         tools.mkdir()
         run_java_tool(
             "javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
-            source / "tools" / "PatchWheelHeatMemory.java",
+            TOOLS / "PatchWheelHeatMemory.java",
         )
         run_java_tool("java", "-cp", tools, "PatchWheelHeatMemory", firmware, classes)
         entries = {path.relative_to(classes).as_posix() for path in classes.rglob("*.class")}
@@ -130,7 +131,7 @@ def build_parameters(source, classes, firmware, common):
     tools = work / "tools"
     tools.mkdir(parents=True)
     run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
-                  source / "tools" / "EmbedIcons.java", source / "tools" / "PatchGaugeLayout.java")
+                  TOOLS / "EmbedIcons.java", TOOLS / "PatchGaugeLayout.java")
     sources = work / "generated-src"
     shutil.copytree(source / "src", sources)
     shutil.copytree(source / "layout" / "src", sources, dirs_exist_ok=True)
@@ -190,7 +191,7 @@ def verify_optional_patches(jar, firmware, work, project):
     if not tests.exists():
         tests.mkdir()
         run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tests,
-                      ROOT / "tools" / "VerifyOptionalPatches.java")
+                      TOOLS / "VerifyOptionalPatches.java")
     classpath = os.pathsep.join(map(str, (jar, firmware)))
     run_jar_check("-Xverify:all", f"-Xbootclasspath/p:{classpath}",
                   "-cp", tests, "VerifyOptionalPatches", project)
@@ -394,8 +395,8 @@ def build_awd_offroad(source, classes, firmware, common):
     tools = classes.parent / "tools"
     tools.mkdir()
     run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
-                  ROOT / "tools" / "PatchAwdBoot.java", source / "tests" / "VerifyBoot.java",
-                  ROOT / "tools" / "PrepareDrivetrain.java")
+                  TOOLS / "PatchAwdBoot.java", source / "tests" / "VerifyBoot.java",
+                  TOOLS / "PrepareDrivetrain.java")
     run_java_tool("java", "-Djava.awt.headless=true", "-cp", tools, "PrepareDrivetrain",
                   source / "artwork" / "drivetrain-body.png", source / "artwork" / "front-wheel.png",
                   classes / "hmi" / "awd")

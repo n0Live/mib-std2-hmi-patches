@@ -31,6 +31,8 @@ bash build.sh /path/to/MIBHMI.jar speed-warning
 
 Project options are `parameters`, `wheel-heat`, `speed-warning`, `qi-charge`, `awd`, and `all`.
 
+The build reads its Java utilities from the shared [`tools/`](tools/) directory.
+
 ## Build without Docker
 
 Use JDK **8u512** and Python 3.10 or newer. Set `JAVA_HOME` or make the JDK tools available on `PATH`. For `awd` and `all`, put Clang and LLD 18.1.3 on `PATH` to rebuild and compare the embedded J5 executable. For JXE input, first install the converter dependency:
