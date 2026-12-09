@@ -33,7 +33,7 @@ Project options are `parameters`, `wheel-heat`, `speed-warning`, `qi-charge`, `a
 
 ## Build without Docker
 
-Use JDK **8u512** and Python 3.10 or newer. Set `JAVA_HOME` or make the JDK tools available on `PATH`. For JXE input, first install the converter dependency:
+Use JDK **8u512** and Python 3.10 or newer. Set `JAVA_HOME` or make the JDK tools available on `PATH`. For `awd` and `all`, put Clang and LLD 18.1.3 on `PATH` to rebuild and compare the embedded J5 executable. For JXE input, first install the converter dependency:
 
 ```sh
 python -m pip install "bitstring>=4,<5"
@@ -56,7 +56,7 @@ These patches target the reference MST2 firmware. The build checks the JXE check
 
 On the first JXE build, the console shows progress as the converter processes the firmware. The build caches the verified JAR in `.cache/firmware/` and reuses it for the same JXE and converter. Git ignores the build cache and local `research/` folder.
 
-The build checks for duplicate classes and resources, Java 1.3 class files (version 47.0), and archive integrity. HMIParameters and WheelHeatMemory also run host tests with JVM verification enabled.
+The build checks for duplicate classes and resources, Java 1.3 class files (version 47.0), and archive integrity. All five patches run host checks with JVM verification enabled.
 
 Output goes to `dist/`. The `all` option produces five individual JARs and `MIBStd2HMIPatches.jar`. Each JAR contains one copy of the logger compiled from [the shared source](common/src/hmi/patches/log/PatchLogger.java).
 

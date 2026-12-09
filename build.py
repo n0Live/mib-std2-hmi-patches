@@ -92,21 +92,15 @@ def build_project(project, firmware, work, common):
         build_parameters(source, classes, firmware, common)
     elif project == "AWDOffroad":
         build_awd_offroad(source, classes, firmware, common)
-    elif project == "QiChargeIcon":
-        # Keep per-class JAR reads and writes off Docker's project bind mount.
-        with TemporaryDirectory(prefix="mib-qi-classpath-") as temporary:
-            tools = Path(temporary)
-            local_firmware = tools / "MIBHMI.jar"
-            dependencies = tools / "dependencies.jar"
-            print("Preparing QiChargeIcon compile classpath", flush=True)
-            shutil.copyfile(firmware, local_firmware)
-            run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
-                          source / "tools" / "PrepareClasspath.java")
-            run_java_tool("java", "-cp", tools, "PrepareClasspath", local_firmware, dependencies)
-            print("Compiling QiChargeIcon sources", flush=True)
-            compile_sources(source / "src", classes, os.pathsep.join(map(str, (dependencies, common))))
     else:
         compile_sources(source / "src", classes, os.pathsep.join(map(str, (firmware, common))))
+
+    if project in ("SpeedWarnFix", "QiChargeIcon"):
+        tools = classes.parent / "tools"
+        tools.mkdir()
+        run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tools,
+                      ROOT / "tools" / "PatchOptionalClasses.java")
+        run_java_tool("java", "-cp", tools, "PatchOptionalClasses", project, firmware, classes)
 
     if project == "WheelHeatMemory":
         tools = classes.parent / "tools"
@@ -119,13 +113,6 @@ def build_project(project, firmware, work, common):
         entries = {path.relative_to(classes).as_posix() for path in classes.rglob("*.class")}
         if entries != WHEEL_CLASSES:
             raise ValueError(f"Unexpected WheelHeatMemory classes: {sorted(entries ^ WHEEL_CLASSES)}")
-
-    if project == "QiChargeIcon":
-        print("Checking QiChargeIcon firmware constants", flush=True)
-        subprocess.run(
-            [sys.executable, "-B", source / "tools" / "prepare_constants.py", firmware, classes],
-            check=True,
-        )
 
     resources = source / "resources"
     if resources.is_dir():
@@ -196,6 +183,18 @@ def verify_wheel_jar(jar, firmware, work):
         run_jar_check("-Xverify:all", f"-Xbootclasspath/p:{classpath}",
                       "-cp", tests, "VerifyWheelHeatMemory", *args)
     print(f"{jar.name}: WheelHeatMemory checks passed", flush=True)
+
+
+def verify_optional_patches(jar, firmware, work, project):
+    tests = work / "optional-patch-tests"
+    if not tests.exists():
+        tests.mkdir()
+        run_java_tool("javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-d", tests,
+                      ROOT / "tools" / "VerifyOptionalPatches.java")
+    classpath = os.pathsep.join(map(str, (jar, firmware)))
+    run_jar_check("-Xverify:all", f"-Xbootclasspath/p:{classpath}",
+                  "-cp", tests, "VerifyOptionalPatches", project)
+    print(f"{jar.name}: SpeedWarnFix/QiChargeIcon behaviour checked", flush=True)
 
 
 def verify_gauge_jar(jar, firmware, work):
@@ -358,6 +357,8 @@ def build(selection, firmware):
                 verify_gauge_jar(jar, firmware, work)
             if project == "AWDOffroad":
                 verify_awd_jar(jar, firmware, work)
+            if project in ("SpeedWarnFix", "QiChargeIcon", "MIBStd2HMIPatches"):
+                verify_optional_patches(jar, firmware, work, project)
             if project == "MIBStd2HMIPatches":
                 verify_awd_integration(jar, firmware, work)
 

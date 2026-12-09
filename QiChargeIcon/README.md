@@ -4,4 +4,4 @@ Restores the `Cl_5.4_WirelessCharging` icon in the MST2 status bar. The patch us
 
 Build from the [project root](../README.md#build-with-docker) using the `qi-charge` option. Add `dist/QiChargeIcon.jar` to the HMI's `-Xbootclasspath/p` and restart the HMI. If another patch also replaces `de.vw.mib.widgets.AbstractWidget`, merge that change before installing both.
 
-Search `sloginfo` for `[QiChargeIcon]` to see the requested visibility and the coding flag.
+The build adds calls to the stock `AbstractWidget` initializer and visibility setter. Search `sloginfo` for `[QiChargeIcon]` to see the requested visibility and the coding flag.
