@@ -1,22 +1,22 @@
 # AWDOffroad
 
-Добавляет два прибора в «Бездорожье» из меню и через DriveMode.
+Adds two gauges to the Off-road screen, accessible from both the main menu and Drive Mode.
 
-- Колёса показывают скорости в выбранной единице измерения и поворачиваются на экране по штатному углу поворота. Цифра краснеет, когда расхождение со скоростью ESP достигает большего из двух порогов, 2 км/ч или 20% скорости ESP. В центре показана номинальная команда муфты в процентах.
-- Авиагоризонт показывает продольный уклон в процентах и боковой крен в градусах. Белая линия плавно меняет положение. Штатный продольный уклон дополняется оценкой по скорости и ускорению ESP. На стоянке оценка использует продольное ускорение. Для крена из поперечного ускорения вычитается ускорение поворота. Показания каждой оси удерживаются отдельно. После пяти секунд цвет сменяется серым, после минуты появляется прочерк.
+- The wheels and clutch gauge displays individual wheel speeds in the selected units. The front wheels turn on screen with the factory steering angle reading. A wheel speed turns red when its difference from the ESP vehicle speed reaches the greater of 2 km/h or 20% of the ESP speed. The center shows the nominal clutch command as a percentage.
+- The artificial horizon displays longitudinal grade in percent and lateral roll in degrees. The white horizon line moves smoothly. The factory grade signal is supplemented by an estimate based on ESP speed and acceleration. At a standstill, the grade estimate uses longitudinal acceleration. The roll estimate subtracts cornering acceleration from lateral acceleration. Each axis holds its last valid reading independently. Held values turn gray after five seconds and display a dash after one minute.
 
-## Установка
+## Installation
 
-Используйте `MIBStd2HMIPatches.jar` или пару `HMIParameters.jar` и `AWDOffroad.jar` из одной сборки. Один файл `MIBStd2HMIPatches.jar` содержит все пять патчей.
+Use `MIBStd2HMIPatches.jar` or install `HMIParameters.jar` and `AWDOffroad.jar` from the same build. The combined `MIBStd2HMIPatches.jar` contains all five patches.
 
-При обновлении с диагностической версии замените запись `AWDDiagnostics.jar` в `-Xbootclasspath/p:`. Если ставите объединённый JAR, в этом списке оставьте одну запись для этих пяти патчей. После установки полностью перезагрузите 5F, чтобы закончился процесс J5 предыдущей версии. [Настройка загрузки JAR](../README.md#installation)
+When upgrading from the diagnostic version, replace the `AWDDiagnostics.jar` entry in `-Xbootclasspath/p:`. If you use the combined JAR, keep a single entry for these five patches. After installation, reboot 5F fully to stop the previous version of the J5 process. [JAR installation](../README.md#installation)
 
-Приёмник включён по умолчанию. JVM извлекает его из JAR и запускает на J5 в фоновом потоке с низким приоритетом. При временном отказе запуск повторяется с паузой до 30 секунд. На 5F остаются два чередующихся снимка `/tmp/awd-state-*.json` для приборов и служебный маркер PID. Исполняемый файл приёмника распаковывается в RAM J5. Параметр JVM `-Dhmi.awd.enabled=false` отключает запуск при следующем старте HMI.
+The receiver is enabled by default. A low-priority JVM background thread extracts it from the JAR and launches it on J5. If startup fails temporarily, it retries with a delay of up to 30 seconds. The gauges consume two alternating `/tmp/awd-state-*.json` snapshots on 5F, where a PID marker is also kept. The receiver executable is unpacked into J5 RAM. Set the JVM option `-Dhmi.awd.enabled=false` to disable receiver startup the next time the HMI starts.
 
-Приёмник J5 перезапускается после отказа публикации. Фоновое чтение снимков Java приостанавливается, когда ни один AWD-прибор не выбран. Частоты опроса CAN и публикации J5 от выбора прибора не зависят.
+The J5 receiver restarts after a publication failure. Java pauses background reads when no AWD gauge is selected. CAN polling and J5 snapshot publication continue at the same rates regardless of gauge selection.
 
-## Журналы
+## Logging
 
-Уровень по умолчанию сохраняет сообщения об ошибках запуска в системном журнале. Общий параметр `-Dhmi.log.level=DEBUG` также включает журналы запуска, источников уклона и крена, пауз HMI и сырых наблюдений CAN в `/tmp/awd-*`. Файлы содержат ограниченное количество данных и хранятся до перезагрузки. [Общий журнал патчей](../README.md#logging)
+At the default log level, startup errors go to the system log. The shared `-Dhmi.log.level=DEBUG` option also enables logs for receiver startup, grade and roll sources, HMI update gaps, and raw CAN observations under `/tmp/awd-*`. These files have bounded size and last until reboot. [Patch logging](../README.md#logging)
 
-Приёмник читает проверенные области M30 и CAN0 IF2. Опрос и публикация данных используют те же интервалы, что в проверенной диагностической версии. При отсутствии ожидаемых сигнатур приёмник прекращает чтение. [Исходники и сборка приёмника](../native/awd_receiver/README.txt)
+The receiver reads validated M30 and CAN0 IF2 regions. Polling and snapshot publication use the intervals verified with the diagnostic version. The receiver stops reading if the expected signatures are missing. [Receiver source and build instructions](../native/awd_receiver/README.txt)
