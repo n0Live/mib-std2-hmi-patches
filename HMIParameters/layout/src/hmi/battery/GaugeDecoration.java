@@ -26,7 +26,7 @@ final class GaugeDecoration {
             ListItem list = (ListItem) data.widgets[0];
             TextAreaModel value = findValue(data);
             if (value == null) return;
-            if (gauge == Gauge.GEARBOX) centerValue(list, value);
+            if (gauge == Gauge.GEARBOX) alignTemperatureValue(list, value);
             if (gauge.icon != null) return;
 
             TextAreaModel unit = findUnit(data);
@@ -64,7 +64,7 @@ final class GaugeDecoration {
         }
     }
 
-    private static void centerValue(ListItem list, TextAreaModel value) {
+    private static void alignTemperatureValue(ListItem list, TextAreaModel value) {
         int listWidth = list.get_width();
         if (listWidth <= 0) return;
         int parentX = 0;
@@ -75,7 +75,10 @@ final class GaugeDecoration {
         }
         if (parent != list) return;
         int width = Math.min(value.get_width(), listWidth);
-        value.set_x((listWidth - width) / 2 - parentX);
+        // The stock temperature label starts at 92 and spans 78 in a 254-wide dial.
+        int offset = (listWidth * 4 + 127) / 254;
+        int x = Math.min((listWidth - width) / 2 + offset, listWidth - width);
+        value.set_x(x - parentX);
         value.set_width(width);
         value.set_alignmentHorizontal(TextAreaModel.ALIGNMENTHORIZONTAL_CENTER);
         Insets padding = value.get_padding();

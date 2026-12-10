@@ -121,8 +121,8 @@ public final class VerifyGaugeLayout {
         gearboxValue.set_alignmentHorizontal(TextAreaModel.ALIGNMENTHORIZONTAL_LEFT);
         gearboxValue.set_padding(new Insets(2, 6, 3, 0));
         GaugeDecoration.attachUnit(gearbox, Gauge.GEARBOX, true);
-        check(gearboxValue.get_x() * 2 + gearboxValue.get_width() == gearboxList.get_width(),
-                "gearbox label centered within the gauge");
+        check(gearboxValue.get_x() * 2 + gearboxValue.get_width() == gearboxList.get_width() + 8,
+                "gearbox label matches the stock temperature label offset");
         check(gearboxValue.get_alignmentHorizontal() == TextAreaModel.ALIGNMENTHORIZONTAL_CENTER,
                 "gearbox text centered inside the label");
         check(gearboxValue.get_padding().left == gearboxValue.get_padding().right,

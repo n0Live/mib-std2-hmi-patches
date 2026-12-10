@@ -12,7 +12,6 @@ import de.vw.mib.view.internal.OffroadSteering;
 import de.vw.mib.view.internal.OffroadUnits;
 import de.vw.mib.widgets.AbstractWidget;
 import de.vw.mib.widgets.models.InstrumentsModel;
-import de.vw.mib.widgets.ui.AbstractInstrumentsUI;
 import de.vw.mib.graphics.Graphics3D;
 import de.vw.mib.graphics.Rectangle;
 import de.vw.mib.widgets.ListItem;
@@ -105,17 +104,21 @@ public final class OffroadInstruments implements InstrumentProvider {
             }
             if (stockValue == null) throw new IllegalStateException("missing instrument font");
             if (frame == null) throw new IllegalStateException("missing stock instrument frame");
-            // Keep this skin's original background and foreground, including its bezel.
-            ((AbstractWidget)frame).setUI(new AbstractInstrumentsUI() {
-                protected void paintSpecialContent(Graphics3D g, InstrumentsModel model, Rectangle bounds, float alpha) { }
-            });
+            final OffroadFace.DrivetrainUI drivetrain;
+            if (grade) drivetrain = null;
+            else {
+                AbstractWidget frameWidget = (AbstractWidget)frame;
+                drivetrain = new OffroadFace.DrivetrainUI(frameWidget);
+                frameWidget.setUI(drivetrain);
+            }
             frame.set_alpha(255);
             frame.set_visible(!grade);
-            int size = Math.min(frame.get_width(), frame.get_height())*(grade ? 204 : 200)/254;
+            int size = grade ? Math.min(frame.get_width(), frame.get_height())*204/254
+                    : OffroadFace.drivetrainSize(frame.get_width(), frame.get_height());
             if (size <= 0) throw new IllegalStateException("invalid instrument size");
             int x = frame.get_x()+(frame.get_width()-size)/2;
             int y = frame.get_y()+(frame.get_height()-size)/2;
-            final OffroadFace face = new OffroadFace(grade ? 0 : OffroadFace.DRIVETRAIN, size, x, y);
+            final OffroadFace face = grade ? new OffroadFace(0, size, x, y) : null;
             final TextArea[] labels = new TextArea[grade ? 1 : 10];
             final boolean[] highlighted = new boolean[4];
             TextArea rollLabel = null;
@@ -142,11 +145,11 @@ public final class OffroadInstruments implements InstrumentProvider {
             }
             final TextArea bank = rollLabel;
             WidgetModel[] old = list.getChildren();
-            int labelStart=old.length+(grade ? 4 : 1);
+            int labelStart=old.length+(grade ? 4 : 0);
             WidgetModel[] all = new WidgetModel[labelStart+labels.length];
             System.arraycopy(old, 0, all, 0, old.length);
-            all[old.length] = face;
             if (grade) {
+                all[old.length]=face;
                 all[old.length+1]=bank;
                 all[old.length+2]=new OffroadFace(OffroadFace.REFERENCE,size,x,y);
                 all[old.length+3]=new OffroadFace(OffroadFace.BEZEL,size,x,y);
@@ -182,7 +185,7 @@ public final class OffroadInstruments implements InstrumentProvider {
                             HmiTiming.note(now,pitch,text);
                         }
                     } else {
-                        face.setSteering(OffroadSteering.angle(owner));
+                        drivetrain.setSteering(OffroadSteering.angle(owner));
                         int unit = OffroadUnits.speedUnit();
                         String unitName = OffroadUnits.label(owner, unit);
                         double esp = reading == null ? Double.NaN : reading.wheelReference(now);

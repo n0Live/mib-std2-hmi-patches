@@ -10,8 +10,10 @@ import de.vw.mib.graphics.image.ImageFormat;
 import de.vw.mib.timer.Timer;
 import de.vw.mib.widgets.AbstractWidget;
 import de.vw.mib.widgets.internal.ServiceManager;
+import de.vw.mib.widgets.models.InstrumentsModel;
 import de.vw.mib.widgets.models.ViewModel;
 import de.vw.mib.widgets.models.WidgetModel;
+import de.vw.mib.widgets.ui.AbstractInstrumentsUI;
 import de.vw.mib.widgets.ui.AbstractWidgetUI;
 import java.io.IOException;
 import java.io.InputStream;
@@ -33,7 +35,7 @@ final class OffroadFace extends AbstractWidget {
     private static final BufferImage[] HORIZONS=new BufferImage[RANGE*2+1];
     private static final BufferImage[] FIXED=new BufferImage[4];
     private final int kind;
-    private float pitch, roll, steering;
+    private float pitch, roll;
     private float startPitch, targetPitch, startRoll, targetRoll;
     private long motionStarted;
     private Timer animation;
@@ -53,12 +55,6 @@ final class OffroadFace extends AbstractWidget {
         targetPitch=offset;
         targetRoll=angle;
         motionStarted=System.currentTimeMillis();
-        repaint();
-    }
-
-    void setSteering(float degrees) {
-        if (degrees==steering) return;
-        steering=degrees;
         repaint();
     }
 
@@ -138,6 +134,8 @@ final class OffroadFace extends AbstractWidget {
         return face==WHEEL ? WHEEL_SIZE : face>=DRIVETRAIN ? ARTWORK_SIZE : SIZE;
     }
 
+    static int drivetrainSize(int width,int height) { return Math.min(width,height)*200/254; }
+
     static byte[] rgba(int face) {
         if (face==DRIVETRAIN || face==WHEEL) return artwork(face);
         int side=textureSize(face);
@@ -216,8 +214,27 @@ final class OffroadFace extends AbstractWidget {
         return (rb&0xff00ff)|(g&0xff00);
     }
 
+    private static ImageDrawable createDrawable(Graphics3D graphics) {
+        ImageDrawable drawable=graphics.getDrawableManager().createImageDrawable();
+        drawable.setImageFilter(ImageDrawable.IMAGE_FILTER_LINEAR);
+        return drawable;
+    }
+
+    private static void setImage(ImageDrawable drawable,BufferImage image) {
+        drawable.setImage(image);
+        drawable.setSourceWidth(image.getWidth());
+        drawable.setSourceHeight(image.getHeight());
+    }
+
+    private static void prepareDrawable(ImageDrawable drawable,int width,int height,float alpha) {
+        drawable.setDestinationWidth(width);
+        drawable.setDestinationHeight(height);
+        drawable.setColor(Color.WHITE.getCurrentColor());
+        drawable.setAlpha(alpha);
+    }
+
     private static final class FaceUI extends AbstractWidgetUI {
-        private ImageDrawable drawable,frontWheel;
+        private ImageDrawable drawable;
         private int current=Integer.MIN_VALUE;
         private boolean failed;
 
@@ -228,18 +245,12 @@ final class OffroadFace extends AbstractWidget {
             int requested=dial.kind>=DRIVETRAIN ? dial.kind : dial.offset();
             try {
                 if (dial.pitch!=dial.targetPitch || dial.roll!=dial.targetRoll) dial.startMotion();
-                if (drawable==null) {
-                    drawable=graphics.getDrawableManager().createImageDrawable();
-                    drawable.setImageFilter(ImageDrawable.IMAGE_FILTER_LINEAR);
-                }
+                if (drawable==null) drawable=createDrawable(graphics);
                 if (requested!=current) {
                     setImage(drawable,texture(requested));
                     current=requested;
                 }
-                drawable.setDestinationWidth(model.get_width());
-                drawable.setDestinationHeight(model.get_height());
-                drawable.setColor(Color.WHITE.getCurrentColor());
-                drawable.setAlpha(alpha);
+                prepareDrawable(drawable,model.get_width(),model.get_height(),alpha);
                 if (dial.roll==0) drawable.draw();
                 else {
                     graphics.pushMatrix(Graphics3D.MATRIX_VIEW);
@@ -248,7 +259,6 @@ final class OffroadFace extends AbstractWidget {
                         drawable.draw();
                     } finally { graphics.popMatrix(Graphics3D.MATRIX_VIEW); }
                 }
-                if (requested==DRIVETRAIN) paintWheels(graphics,dial,alpha);
             } catch (RuntimeException e) {
                 failed=true;
             } catch (LinkageError e) {
@@ -256,43 +266,72 @@ final class OffroadFace extends AbstractWidget {
             }
         }
 
-        private static void setImage(ImageDrawable drawable,BufferImage image) {
-            drawable.setImage(image);
-            drawable.setSourceWidth(image.getWidth());
-            drawable.setSourceHeight(image.getHeight());
+        public void deInit() {
+            if (drawable!=null) drawable.dispose();
+            drawable=null;
+            current=Integer.MIN_VALUE;
+            failed=false;
+            super.deInit();
+        }
+    }
+
+    static final class DrivetrainUI extends AbstractInstrumentsUI {
+        private final AbstractWidget frame;
+        private ImageDrawable body,frontWheel;
+        private float steering;
+        private boolean failed;
+
+        DrivetrainUI(AbstractWidget frame) { this.frame=frame; }
+
+        void setSteering(float degrees) {
+            if (degrees==steering) return;
+            steering=degrees;
+            frame.repaint();
         }
 
-        private void paintWheels(Graphics3D g,OffroadFace model,float alpha) {
-            if (frontWheel==null) {
-                frontWheel=g.getDrawableManager().createImageDrawable();
-                frontWheel.setImageFilter(ImageDrawable.IMAGE_FILTER_LINEAR);
-                setImage(frontWheel,texture(WHEEL));
+        // The stock UI paints the skin's highlight over this content.
+        protected void paintSpecialContent(Graphics3D g,InstrumentsModel model,Rectangle bounds,float alpha) {
+            if (alpha<=0 || failed) return;
+            int size=drivetrainSize(origBounds.width,origBounds.height);
+            int left=(origBounds.width-size)/2;
+            int top=(origBounds.height-size)/2;
+            try {
+                if (body==null) {
+                    body=createDrawable(g);
+                    setImage(body,texture(DRIVETRAIN));
+                    frontWheel=createDrawable(g);
+                    setImage(frontWheel,texture(WHEEL));
+                }
+                prepareDrawable(body,size,size,alpha);
+                body.draw(left,top);
+
+                float scale=(float)size/ARTWORK_SIZE;
+                int side=Math.round(scale*WHEEL_SIZE);
+                prepareDrawable(frontWheel,side,side,alpha);
+                float y=top+scale*FRONT_WHEEL_Y;
+                paintWheel(g,left+scale*LEFT_WHEEL_X,y,side);
+                paintWheel(g,left+scale*RIGHT_WHEEL_X,y,side);
+            } catch (RuntimeException e) {
+                failed=true;
+            } catch (LinkageError e) {
+                failed=true;
             }
-            float scale=(float)model.get_width()/ARTWORK_SIZE;
-            int side=Math.round(scale*WHEEL_SIZE);
-            frontWheel.setDestinationWidth(side);
-            frontWheel.setDestinationHeight(side);
-            frontWheel.setColor(Color.WHITE.getCurrentColor());
-            frontWheel.setAlpha(alpha);
-            paintWheel(g,scale*LEFT_WHEEL_X,scale*FRONT_WHEEL_Y,side,model.steering);
-            paintWheel(g,scale*RIGHT_WHEEL_X,scale*FRONT_WHEEL_Y,side,model.steering);
         }
 
-        private void paintWheel(Graphics3D g,float x,float y,int side,float angle) {
+        private void paintWheel(Graphics3D g,float x,float y,int side) {
             g.pushMatrix(Graphics3D.MATRIX_VIEW);
             try {
                 g.translateMatrix(Graphics3D.MATRIX_VIEW,x,y,0);
-                g.rotateMatrix(Graphics3D.MATRIX_VIEW,angle,0,0,1);
+                g.rotateMatrix(Graphics3D.MATRIX_VIEW,steering,0,0,1);
                 frontWheel.draw(-side*0.5f,-side*0.5f);
             } finally { g.popMatrix(Graphics3D.MATRIX_VIEW); }
         }
 
         public void deInit() {
-            if (drawable!=null) drawable.dispose();
+            if (body!=null) body.dispose();
             if (frontWheel!=null) frontWheel.dispose();
-            drawable=null;
+            body=null;
             frontWheel=null;
-            current=Integer.MIN_VALUE;
             failed=false;
             super.deInit();
         }
