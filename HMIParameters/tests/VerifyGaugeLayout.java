@@ -5,11 +5,16 @@ import de.vw.mib.configuration.ConfigurationManager;
 import de.vw.mib.graphics.Color;
 import de.vw.mib.graphics.Graphics3D;
 import de.vw.mib.graphics.Insets;
+import de.vw.mib.graphics.Rectangle;
 import de.vw.mib.graphics.drawable.DrawableManager;
 import de.vw.mib.graphics.drawable.image.ImageDrawable;
+import de.vw.mib.graphics.drawable.image.ScaleImageDrawable;
 import de.vw.mib.graphics.font.FontAttribs;
 import de.vw.mib.graphics.image.BufferImage;
 import de.vw.mib.graphics.image.Image;
+import de.vw.mib.graphics.image.ImageFormat;
+import de.vw.mib.graphics.image.ImageManager;
+import de.vw.mib.graphics.image.ScaleImage;
 import de.vw.mib.widgets.models.InstrumentsModel;
 import de.vw.mib.widgets.models.StaticImageModel;
 import de.vw.mib.widgets.models.TextAreaModel;
@@ -41,6 +46,8 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 import java.util.Vector;
 import java.util.jar.JarFile;
@@ -81,7 +88,7 @@ public final class VerifyGaugeLayout {
                     if (m.getName().equals("getPrimaryFuelType")) return primaryFuel;
                     return m.getName().equals("getCurrentGuiLanguage") ? "en" : false;
                 });
-        if ("with-addon".equals(providerCheck)) checkOffroadRendererIsolation();
+        if ("with-addon".equals(providerCheck)) checkOffroadRendering();
         try (JarFile jar = new JarFile(args[0])) {
             for (String filename : new String[]{"battery.png", "gearbox-c.png", "gearbox-f.png"}) {
                 check(jar.getJarEntry("hmi/gauges/" + filename) == null, "source image packed in the JAR");
@@ -201,27 +208,139 @@ public final class VerifyGaugeLayout {
         }
     }
 
-    private static void checkOffroadRendererIsolation() throws Exception {
+    private static void checkOffroadRendering() throws Exception {
         Class<?> registry = Class.forName("hmi.parameters.Instruments");
         Method forScreen = accessibleMethod(registry, "forScreen", String.class);
-        for (String screen : new String[]{InstrumentProvider.OFFROAD, InstrumentProvider.DRIVE_MODE_OFFROAD}) {
-            Instrument[] entries = (Instrument[]) forScreen.invoke(null, screen);
-            ListItem list = list("ListItem_SteeringAngle", 254);
-            Instruments frame = gaugeWidget("Instruments_SteeringAngle", 254);
-            WidgetUI stockUI = (WidgetUI) proxy(WidgetUI.class, VerifyGaugeLayout::primitiveDefault);
-            frame.setUI(stockUI);
-            TextArea value = text("TextArea_SteeringAngle_Value", 92, 104, 78, 45, new FontAttribs("default", 30));
-            frame.setChildren(new WidgetModel[]{value});
-            list.setChildren(new WidgetModel[]{frame});
-            CloneData data = new CloneData(3, 1);
-            data.widgets[0] = list;
-            data.widgets[1] = frame;
-            data.widgets[2] = value;
-            entries[3].mount(data, list, null, false, true);
-            check(frame.getUI() == stockUI && !frame.is_visible(), screen + " preserves the stock renderer for reuse");
-            check(list.getChild(1) != frame && entries[3].id().equals("ListItem_" + list.getChild(1).get_name())
-                    && list.getChild(1).is_visible(), screen + " draws the drivetrain in a separate widget");
-            check(data.widgets[1] == frame && data.widgets[2] == value, screen + " only returns stock widgets to the pool");
+        ImageManager previous = ServiceManager.imageManager;
+        try {
+            Instrument[] offroad = (Instrument[]) forScreen.invoke(null, InstrumentProvider.OFFROAD);
+            Instrument[] popup = (Instrument[]) forScreen.invoke(null, InstrumentProvider.DRIVE_MODE_OFFROAD);
+            checkDrivetrainPaint(offroad[3], true, 254, 0x548ca3c8);
+            checkDrivetrainPaint(popup[3], true, 320, 0xb27748da);
+            checkDrivetrainPaint(popup[3], false, 254, 0x758266bd);
+        } finally {
+            ServiceManager.imageManager = previous;
+        }
+        System.out.println("AWD rendering verified for both Off-road screens and alternate skin layers.");
+    }
+
+    private static void checkDrivetrainPaint(Instrument instrument, boolean withHighlight, int size,
+                                            int rimColor) throws Exception {
+        int tick = (127*254+216)*4;
+        int edge = (127*254+228)*4;
+        ByteBuffer stockPixels = ByteBuffer.allocateDirect(254*254*4);
+        stockPixels.putInt(tick, 0xff9030ff);
+        stockPixels.putInt(edge, rimColor);
+        BufferImage stockRim = new BufferImage(1, stockPixels, ImageFormat.FORMAT_RGBA8, 254, 254, false);
+        BufferImage highlight = new BufferImage(2, ByteBuffer.allocateDirect(254*254*4),
+                ImageFormat.FORMAT_RGBA8, 254, 254, false);
+        ServiceManager.imageManager = (ImageManager) proxy(ImageManager.class, (p,m,a) -> {
+            if (!m.getName().equals("getImageFromCurrentSkin")) return primitiveDefault(p,m,a);
+            int id = ((ScaleImage) a[0]).getImageId();
+            if (id == 1) return stockRim;
+            if (id == 2 && withHighlight) return highlight;
+            throw new AssertionError("unexpected skin image " + id);
+        });
+
+        ListItem list = list("ListItem_SteeringAngle", size);
+        Instruments frame = gaugeWidget("Instruments_SteeringAngle", size);
+        WidgetUI stockUI = (WidgetUI) proxy(WidgetUI.class, VerifyGaugeLayout::primitiveDefault);
+        frame.setUI(stockUI);
+        // Firmware assigns these fields during widget initialization.
+        setInstrumentImage(frame, "backgroundImage", new Image(new ScaleImage(1, new Insets(),
+                ScaleImage.SCALEMODE_INTERPOLATE)));
+        setInstrumentImage(frame, "foregroundImage", withHighlight
+                ? new Image(new ScaleImage(2, new Insets(), ScaleImage.SCALEMODE_INTERPOLATE)) : new Image());
+        TextArea value = text("TextArea_SteeringAngle_Value", 92, 104, 78, 45, new FontAttribs("default", 30));
+        frame.setChildren(new WidgetModel[]{value});
+        list.setChildren(new WidgetModel[]{frame});
+        CloneData data = new CloneData(3, 1);
+        data.widgets[0] = list;
+        data.widgets[1] = frame;
+        data.widgets[2] = value;
+        instrument.mount(data, list, null, false, true);
+        check(frame.getUI() == stockUI && !frame.is_visible(), "drivetrain preserves the stock renderer for reuse");
+        WidgetModel drivetrain = list.getChild(1);
+        check(drivetrain != frame && instrument.id().equals("ListItem_" + drivetrain.get_name())
+                && drivetrain.is_visible(), "drivetrain draws in a separate widget");
+        check(drivetrain.get_width() == size && drivetrain.get_height() == size, "drivetrain matches stock gauge bounds");
+        check(data.widgets[1] == frame && data.widgets[2] == value, "only stock widgets return to the shared pool");
+
+        List<DrawnLayer> drawn = new ArrayList<>();
+        DrawableManager manager = (DrawableManager) proxy(DrawableManager.class, (p,m,a) -> {
+            switch (m.getName()) {
+                case "createScaleImageDrawable": return recordDraws(ScaleImageDrawable.class, drawn);
+                case "createImageDrawable": return recordDraws(ImageDrawable.class, drawn);
+                default: return primitiveDefault(p,m,a);
+            }
+        });
+        Graphics3D graphics = (Graphics3D) proxy(Graphics3D.class,
+                (p,m,a) -> m.getName().equals("getDrawableManager") ? manager : primitiveDefault(p,m,a));
+        Rectangle bounds = new Rectangle(0, 0, size, size);
+        drivetrain.getUI().paint(graphics, null, drivetrain, bounds, bounds, 1f);
+        check(drawn.size() == (withHighlight ? 5 : 4), "drivetrain paints bezel, body, two wheels and the optional highlight");
+        BufferImage bezel = drawn.get(0).image;
+        check(drawn.get(0).width == size && drawn.get(0).height == size, "bezel spans the stock gauge bounds");
+        check(bezel.getBuffer().getInt(tick) == 0 && bezel.getBuffer().getInt(edge) == rimColor,
+                "drivetrain paint removes the steering scale and preserves the current skin's bezel");
+        check(stockPixels.getInt(tick) == 0xff9030ff, "stock steering gauge keeps its scale");
+        DrawnLayer body = drawn.get(1);
+        int bodySize = size*200/254;
+        check(body.width == bodySize && body.height == bodySize && body.x == (size-bodySize)/2
+                && body.y == (size-bodySize)/2, "vehicle artwork stays centered and inside the stock bezel");
+        check(body.image.getWidth() == 256 && body.image.getBuffer().get((90*256+128)*4+3) == 0,
+                "body texture leaves the skin visible through it");
+        check(drawn.get(2).image.getWidth() == 64 && drawn.get(2).image == drawn.get(3).image,
+                "front wheels paint separately over the body");
+        if (withHighlight) check(drawn.get(4).image == highlight, "current skin highlight paints above the vehicle");
+        list.deInit();
+        check(frame.getUI() == stockUI, "closing Off-road leaves the original renderer for the next Sport view");
+    }
+
+    private static void setInstrumentImage(Instruments frame, String property, Image image) throws Exception {
+        Field field = Instruments.class.getDeclaredField(property);
+        field.setAccessible(true);
+        field.set(frame, image);
+    }
+
+    private static Object recordDraws(Class<?> drawable, List<DrawnLayer> drawn) {
+        BufferImage[] images = new BufferImage[2];
+        float[] alpha = {1f};
+        int[] size = new int[2];
+        return proxy(drawable, (p,m,a) -> {
+            switch (m.getName()) {
+                case "setImage":
+                    if (a.length == 1) images[0] = (BufferImage) a[0];
+                    else images[(Integer) a[0]] = (BufferImage) a[1];
+                    return null;
+                case "getImage": return images[a == null ? 0 : (Integer) a[0]];
+                case "setAlpha": alpha[0] = (Float) a[0]; return null;
+                case "setWidth":
+                case "setDestinationWidth": size[0] = (Integer) a[0]; return null;
+                case "setHeight":
+                case "setDestinationHeight": size[1] = (Integer) a[0]; return null;
+                case "draw":
+                    check(alpha[0] == 1f, "fully visible dial draws every layer at full opacity");
+                    drawn.add(new DrawnLayer(images[0], size[0], size[1],
+                            a == null ? 0 : ((Number) a[0]).floatValue(),
+                            a == null ? 0 : ((Number) a[1]).floatValue()));
+                    return null;
+                default: return primitiveDefault(p,m,a);
+            }
+        });
+    }
+
+    private static final class DrawnLayer {
+        final BufferImage image;
+        final int width, height;
+        final float x, y;
+
+        DrawnLayer(BufferImage image, int width, int height, float x, float y) {
+            this.image = image;
+            this.width = width;
+            this.height = height;
+            this.x = x;
+            this.y = y;
         }
     }
 
