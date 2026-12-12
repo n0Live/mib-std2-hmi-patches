@@ -35,6 +35,10 @@ final class OffroadFace extends AbstractWidget {
     private static final int MOTION_MS=420;
     private static final BufferImage[] HORIZONS=new BufferImage[RANGE*2+1];
     private static final BufferImage[] FIXED=new BufferImage[4];
+    private static final long RIM_TEXTURE_PREFIX=0x4157445200000000L;
+    private static final BufferImage[] STOCK_BACKGROUNDS=new BufferImage[2];
+    private static final BufferImage[] RIMS=new BufferImage[2];
+    private static long nextRimTexture;
     private final int kind;
     private float pitch, roll;
     private float startPitch, targetPitch, startRoll, targetRoll;
@@ -136,6 +140,44 @@ final class OffroadFace extends AbstractWidget {
     }
 
     static int drivetrainSize(int width,int height) { return Math.min(width,height)*200/254; }
+
+    static synchronized BufferImage rimLayer(int layer,BufferImage source) {
+        if (source==null || (source.getId()&0xffffffff00000000L)==RIM_TEXTURE_PREFIX) return source;
+        if (source!=STOCK_BACKGROUNDS[layer]) {
+            RIMS[layer]=cropRim(source,RIM_TEXTURE_PREFIX | ++nextRimTexture);
+            STOCK_BACKGROUNDS[layer]=source;
+        }
+        return RIMS[layer];
+    }
+
+    private static BufferImage cropRim(BufferImage source,long id) {
+        int stride;
+        switch (source.getImageFormat()) {
+            case ImageFormat.FORMAT_RGBA8: stride=4; break;
+            case ImageFormat.FORMAT_GRAYSCALE8_ALPHA8:
+            case ImageFormat.FORMAT_RGBA5551:
+            case ImageFormat.FORMAT_RGBA4: stride=2; break;
+            default: return null;
+        }
+        int width=source.getWidth(), height=source.getHeight();
+        ByteBuffer original=source.getBuffer();
+        int bytes=source.getByteSize();
+        if (original==null || width<=0 || height<=0 || bytes!=width*height*stride
+                || bytes>original.limit()) return null;
+        ByteBuffer rim=ByteBuffer.allocateDirect(bytes);
+        double sx=254.0/width, sy=254.0/height;
+        // At the native size the scale ends at radius 90 and the bezel starts at 99.
+        for (int y=0; y<height; y++) {
+            double dy=(y+0.5)*sy-127;
+            for (int x=0; x<width; x++) {
+                double dx=(x+0.5)*sx-127;
+                if (dx*dx+dy*dy<95*95) continue;
+                int at=(y*width+x)*stride;
+                for (int b=0; b<stride; b++) rim.put(at+b,original.get(at+b));
+            }
+        }
+        return new BufferImage(id,rim,source.getImageFormat(),width,height,false);
+    }
 
     static byte[] rgba(int face) {
         if (face==DRIVETRAIN || face==WHEEL) return artwork(face);
@@ -314,7 +356,7 @@ final class OffroadFace extends AbstractWidget {
                     frontWheel=createDrawable(g);
                     setImage(frontWheel,texture(WHEEL));
                 }
-                background=paintSkinLayer(g,model,background,skin.get_backgroundImage(),skin.get_backgroundColor(),alpha);
+                background=paintSkinLayer(g,model,background,skin.get_backgroundImage(),skin.get_backgroundColor(),alpha,true);
                 prepareDrawable(body,size,size,alpha);
                 body.draw(left,top);
 
@@ -324,7 +366,7 @@ final class OffroadFace extends AbstractWidget {
                 float y=top+scale*FRONT_WHEEL_Y;
                 paintWheel(g,left+scale*LEFT_WHEEL_X,y,side,model.steering);
                 paintWheel(g,left+scale*RIGHT_WHEEL_X,y,side,model.steering);
-                foreground=paintSkinLayer(g,model,foreground,skin.get_foregroundImage(),skin.get_foregroundColor(),alpha);
+                foreground=paintSkinLayer(g,model,foreground,skin.get_foregroundImage(),skin.get_foregroundColor(),alpha,false);
             } catch (RuntimeException e) {
                 failed=true;
             } catch (LinkageError e) {
@@ -333,13 +375,21 @@ final class OffroadFace extends AbstractWidget {
         }
 
         private ScaleImageDrawable paintSkinLayer(Graphics3D g,Drivetrain model,ScaleImageDrawable drawable,
-                Image image,Color color,float alpha) {
+                Image image,Color color,float alpha,boolean bezelOnly) {
             try {
                 drawable=updateScaleImageDrawable(g,model,drawable,image,model.get_width(),model.get_height(),true);
             } catch (IOException missing) {
                 return drawable;
             }
             if (drawable!=null) {
+                if (bezelOnly) {
+                    for (int layer=0; layer<2; layer++) {
+                        BufferImage source=drawable.getImage(layer);
+                        BufferImage rim=rimLayer(layer,source);
+                        if (rim!=source) drawable.setImage(layer,rim);
+                    }
+                    if (drawable.getImage(0)==null) return drawable;
+                }
                 drawable.setColor((color==null ? Color.WHITE : color).getCurrentColor());
                 drawable.setAlpha(alpha);
                 drawable.draw();

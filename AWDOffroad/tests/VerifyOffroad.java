@@ -1,8 +1,11 @@
 package hmi.awd;
 
+import de.vw.mib.graphics.image.BufferImage;
+import de.vw.mib.graphics.image.ImageFormat;
 import hmi.parameters.Instrument;
 import hmi.parameters.InstrumentProvider;
 import hmi.parameters.ReadingHold;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -90,6 +93,8 @@ public final class VerifyOffroad {
 
     public static void main(String[] args) throws Exception {
         checkSlotCache();
+        checkStockRim(254);
+        checkStockRim(508);
         HmiTiming.enable(true);
         HmiTiming.selected(true);
         AttitudeSample j5=new AttitudeSample(1.2,1000,"esp_j5");
@@ -239,6 +244,21 @@ public final class VerifyOffroad {
                 && clutchPixels>20,
                 "transparent artwork exposes the stock dial and keeps the clutch graphic and label backing");
         System.out.println("AWDOffroad instruments: provider, rounding, heartbeat, TTL and horizon checks passed");
+    }
+
+    private static void checkStockRim(int side) {
+        ByteBuffer pixels=ByteBuffer.allocateDirect(side*side*4);
+        int center=side/2;
+        int tick=(center*side+center+89*side/254)*4;
+        int edge=(center*side+center+101*side/254)*4;
+        pixels.put(tick+3,(byte)255);
+        pixels.putInt(edge,0x556677bb);
+        BufferImage stock=new BufferImage(side,pixels,ImageFormat.FORMAT_RGBA8,side,side,false);
+        BufferImage rim=OffroadFace.rimLayer(0,stock);
+        require(rim.getBuffer().get(tick+3)==0 && rim.getBuffer().getInt(edge)==0x556677bb,
+                "side scale removed and native bezel color and alpha preserved");
+        require((pixels.get(tick+3)&255)==255 && OffroadFace.rimLayer(0,stock)==rim
+                && OffroadFace.rimLayer(0,rim)==rim,"stock buffer stays intact and the mask is reused");
     }
 
     private static void checkSlotCache() throws Exception {
