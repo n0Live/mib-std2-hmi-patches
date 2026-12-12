@@ -389,8 +389,6 @@ final class AwdTelemetry implements Runnable {
 
     /** Lateral specific force minus the acceleration of the turn, in g. */
     private static final class RollEstimate {
-        // Median ESP_02 lateral reading on the Kodiaq's relatively level park capture.
-        static final double LEVEL_G = -0.01;
         double gravity = Double.NaN;
         long tick = -1, sampledAt;
 
@@ -424,7 +422,7 @@ final class AwdTelemetry implements Runnable {
                     && Math.abs(s.wheels.tick-imu.tick)<=250 ? s.direction : 0;
             if (kmh>0 && dir==0) { clear(); return; }
             double turnG=(dir*kmh/3.6)*(s.yawDegPerSec*Math.PI/180)/9.80665;
-            double residual=s.lateralG-LEVEL_G-turnG;
+            double residual=s.lateralG-turnG;
             if (Math.abs(residual)>1) { clear(); return; }
             long dt=imu.tick-tick;
             if (tick<0 || dt>500) gravity=residual;

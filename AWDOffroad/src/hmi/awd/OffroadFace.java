@@ -5,7 +5,9 @@ import de.vw.mib.graphics.Graphics3D;
 import de.vw.mib.graphics.Insets;
 import de.vw.mib.graphics.Rectangle;
 import de.vw.mib.graphics.drawable.image.ImageDrawable;
+import de.vw.mib.graphics.drawable.image.ScaleImageDrawable;
 import de.vw.mib.graphics.image.BufferImage;
+import de.vw.mib.graphics.image.Image;
 import de.vw.mib.graphics.image.ImageFormat;
 import de.vw.mib.timer.Timer;
 import de.vw.mib.widgets.AbstractWidget;
@@ -13,7 +15,6 @@ import de.vw.mib.widgets.internal.ServiceManager;
 import de.vw.mib.widgets.models.InstrumentsModel;
 import de.vw.mib.widgets.models.ViewModel;
 import de.vw.mib.widgets.models.WidgetModel;
-import de.vw.mib.widgets.ui.AbstractInstrumentsUI;
 import de.vw.mib.widgets.ui.AbstractWidgetUI;
 import java.io.IOException;
 import java.io.InputStream;
@@ -275,26 +276,37 @@ final class OffroadFace extends AbstractWidget {
         }
     }
 
-    static final class DrivetrainUI extends AbstractInstrumentsUI {
-        private final AbstractWidget frame;
-        private ImageDrawable body,frontWheel;
+    // Keep custom UIs out of CloneData: stock clone UIs return to a shared pool by type ID.
+    static final class Drivetrain extends AbstractWidget {
         private float steering;
-        private boolean failed;
 
-        DrivetrainUI(AbstractWidget frame) { this.frame=frame; }
+        Drivetrain(InstrumentsModel frame) {
+            init(false,255,true,null,true,frame.get_height(),false,"OffroadDrivetrain",0,
+                    new Insets(),true,frame.get_width(),frame.get_x(),frame.get_y());
+            setUI(new DrivetrainUI(frame));
+        }
 
         void setSteering(float degrees) {
             if (degrees==steering) return;
             steering=degrees;
-            frame.repaint();
+            repaint();
         }
+    }
 
-        // The stock UI paints the skin's highlight over this content.
-        protected void paintSpecialContent(Graphics3D g,InstrumentsModel model,Rectangle bounds,float alpha) {
+    private static final class DrivetrainUI extends AbstractWidgetUI {
+        private final InstrumentsModel skin;
+        private ScaleImageDrawable background,foreground;
+        private ImageDrawable body,frontWheel;
+        private boolean failed;
+
+        DrivetrainUI(InstrumentsModel skin) { this.skin=skin; }
+
+        public void paint(Graphics3D g,ViewModel view,WidgetModel widget,Rectangle clip,Rectangle bounds,float alpha) {
             if (alpha<=0 || failed) return;
-            int size=drivetrainSize(origBounds.width,origBounds.height);
-            int left=(origBounds.width-size)/2;
-            int top=(origBounds.height-size)/2;
+            Drivetrain model=(Drivetrain)widget;
+            int size=drivetrainSize(model.get_width(),model.get_height());
+            int left=(model.get_width()-size)/2;
+            int top=(model.get_height()-size)/2;
             try {
                 if (body==null) {
                     body=createDrawable(g);
@@ -302,6 +314,7 @@ final class OffroadFace extends AbstractWidget {
                     frontWheel=createDrawable(g);
                     setImage(frontWheel,texture(WHEEL));
                 }
+                background=paintSkinLayer(g,model,background,skin.get_backgroundImage(),skin.get_backgroundColor(),alpha);
                 prepareDrawable(body,size,size,alpha);
                 body.draw(left,top);
 
@@ -309,8 +322,9 @@ final class OffroadFace extends AbstractWidget {
                 int side=Math.round(scale*WHEEL_SIZE);
                 prepareDrawable(frontWheel,side,side,alpha);
                 float y=top+scale*FRONT_WHEEL_Y;
-                paintWheel(g,left+scale*LEFT_WHEEL_X,y,side);
-                paintWheel(g,left+scale*RIGHT_WHEEL_X,y,side);
+                paintWheel(g,left+scale*LEFT_WHEEL_X,y,side,model.steering);
+                paintWheel(g,left+scale*RIGHT_WHEEL_X,y,side,model.steering);
+                foreground=paintSkinLayer(g,model,foreground,skin.get_foregroundImage(),skin.get_foregroundColor(),alpha);
             } catch (RuntimeException e) {
                 failed=true;
             } catch (LinkageError e) {
@@ -318,7 +332,22 @@ final class OffroadFace extends AbstractWidget {
             }
         }
 
-        private void paintWheel(Graphics3D g,float x,float y,int side) {
+        private ScaleImageDrawable paintSkinLayer(Graphics3D g,Drivetrain model,ScaleImageDrawable drawable,
+                Image image,Color color,float alpha) {
+            try {
+                drawable=updateScaleImageDrawable(g,model,drawable,image,model.get_width(),model.get_height(),true);
+            } catch (IOException missing) {
+                return drawable;
+            }
+            if (drawable!=null) {
+                drawable.setColor((color==null ? Color.WHITE : color).getCurrentColor());
+                drawable.setAlpha(alpha);
+                drawable.draw();
+            }
+            return drawable;
+        }
+
+        private void paintWheel(Graphics3D g,float x,float y,int side,float steering) {
             g.pushMatrix(Graphics3D.MATRIX_VIEW);
             try {
                 g.translateMatrix(Graphics3D.MATRIX_VIEW,x,y,0);
@@ -328,8 +357,12 @@ final class OffroadFace extends AbstractWidget {
         }
 
         public void deInit() {
-            if (body!=null) body.dispose();
-            if (frontWheel!=null) frontWheel.dispose();
+            disposeDrawable(background);
+            disposeDrawable(foreground);
+            disposeDrawable(body);
+            disposeDrawable(frontWheel);
+            background=null;
+            foreground=null;
             body=null;
             frontWheel=null;
             failed=false;

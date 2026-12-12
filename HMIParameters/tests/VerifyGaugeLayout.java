@@ -1,5 +1,6 @@
 package hmi.battery;
 
+import de.vw.mib.animation.control.AnimationManager;
 import de.vw.mib.configuration.ConfigurationManager;
 import de.vw.mib.graphics.Color;
 import de.vw.mib.graphics.Graphics3D;
@@ -29,6 +30,7 @@ import de.vw.mib.widgets.internal.ServiceManager;
 import de.vw.mib.widgets.models.FlowListModel;
 import de.vw.mib.widgets.models.ListItemModel;
 import de.vw.mib.widgets.models.WidgetModel;
+import de.vw.mib.widgets.ui.WidgetUI;
 import hmi.parameters.Instrument;
 import hmi.parameters.InstrumentPanel;
 import hmi.parameters.InstrumentProvider;
@@ -72,11 +74,14 @@ public final class VerifyGaugeLayout {
         selections.toFile().deleteOnExit();
         ServiceManager.loggerFactory = new EmptyLoggerFactory();
         de.vw.mib.animation.internal.ServiceManager.loggerFactory = ServiceManager.loggerFactory;
+        ServiceManager.animationManager = (AnimationManager) proxy(AnimationManager.class,
+                VerifyGaugeLayout::primitiveDefault);
         ServiceManager.configurationManager = (ConfigurationManager) proxy(ConfigurationManager.class,
                 (p,m,a) -> {
                     if (m.getName().equals("getPrimaryFuelType")) return primaryFuel;
                     return m.getName().equals("getCurrentGuiLanguage") ? "en" : false;
                 });
+        if ("with-addon".equals(providerCheck)) checkOffroadRendererIsolation();
         try (JarFile jar = new JarFile(args[0])) {
             for (String filename : new String[]{"battery.png", "gearbox-c.png", "gearbox-f.png"}) {
                 check(jar.getJarEntry("hmi/gauges/" + filename) == null, "source image packed in the JAR");
@@ -193,6 +198,30 @@ public final class VerifyGaugeLayout {
                 check("ListItem_OffroadDrivetrain".equals(entries[3].id()), "appended drivetrain");
                 check("ListItem_OffroadGrade".equals(entries[4].id()), "appended grade");
             }
+        }
+    }
+
+    private static void checkOffroadRendererIsolation() throws Exception {
+        Class<?> registry = Class.forName("hmi.parameters.Instruments");
+        Method forScreen = accessibleMethod(registry, "forScreen", String.class);
+        for (String screen : new String[]{InstrumentProvider.OFFROAD, InstrumentProvider.DRIVE_MODE_OFFROAD}) {
+            Instrument[] entries = (Instrument[]) forScreen.invoke(null, screen);
+            ListItem list = list("ListItem_SteeringAngle", 254);
+            Instruments frame = gaugeWidget("Instruments_SteeringAngle", 254);
+            WidgetUI stockUI = (WidgetUI) proxy(WidgetUI.class, VerifyGaugeLayout::primitiveDefault);
+            frame.setUI(stockUI);
+            TextArea value = text("TextArea_SteeringAngle_Value", 92, 104, 78, 45, new FontAttribs("default", 30));
+            frame.setChildren(new WidgetModel[]{value});
+            list.setChildren(new WidgetModel[]{frame});
+            CloneData data = new CloneData(3, 1);
+            data.widgets[0] = list;
+            data.widgets[1] = frame;
+            data.widgets[2] = value;
+            entries[3].mount(data, list, null, false, true);
+            check(frame.getUI() == stockUI && !frame.is_visible(), screen + " preserves the stock renderer for reuse");
+            check(list.getChild(1) != frame && entries[3].id().equals("ListItem_" + list.getChild(1).get_name())
+                    && list.getChild(1).is_visible(), screen + " draws the drivetrain in a separate widget");
+            check(data.widgets[1] == frame && data.widgets[2] == value, screen + " only returns stock widgets to the pool");
         }
     }
 

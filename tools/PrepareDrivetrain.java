@@ -1,4 +1,5 @@
 import java.awt.AlphaComposite;
+import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -20,7 +21,7 @@ public final class PrepareDrivetrain {
             throw new IOException("Front wheel artwork must be centered on a 64 × 64 canvas");
         Path output=Paths.get(args[2]);
         Files.createDirectories(output);
-        writeRgba(centerDial(body),output.resolve("drivetrain.rgba"));
+        writeRgba(transparentDrivetrain(centerDial(body)),output.resolve("drivetrain.rgba"));
         writeRgba(wheel,output.resolve("front-wheel.rgba"));
     }
 
@@ -61,6 +62,30 @@ public final class PrepareDrivetrain {
             graphics.dispose();
         }
         return dial;
+    }
+
+    private static BufferedImage transparentDrivetrain(BufferedImage dial) {
+        int size=DIAL_TEXTURE;
+        // The source has a dark dial painted behind the lighter vehicle artwork.
+        for (int y=0; y<size; y++) for (int x=0; x<size; x++) {
+            int argb=dial.getRGB(x,y);
+            int brightness=Math.max((argb>>>16)&255,Math.max((argb>>>8)&255,argb&255));
+            int coverage=Math.min(48,Math.max(0,brightness-16));
+            int alpha=(argb>>>24)*coverage/48;
+            dial.setRGB(x,y,alpha==0 ? 0 : (alpha<<24)|(argb&0x00ffffff));
+        }
+        // Retain the local backing for the clutch figure over the body outline.
+        BufferedImage artwork=new BufferedImage(size,size,BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics=artwork.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+            graphics.setColor(new Color(0,0,0,128));
+            graphics.fillRoundRect(68,117,118,36,10,10);
+            graphics.drawImage(dial,0,0,null);
+        } finally {
+            graphics.dispose();
+        }
+        return artwork;
     }
 
     private static void writeRgba(BufferedImage dial,Path output) throws IOException {

@@ -10,7 +10,6 @@ import de.vw.mib.view.internal.AbstractViewHandler;
 import de.vw.mib.view.internal.CloneData;
 import de.vw.mib.view.internal.OffroadSteering;
 import de.vw.mib.view.internal.OffroadUnits;
-import de.vw.mib.widgets.AbstractWidget;
 import de.vw.mib.widgets.models.InstrumentsModel;
 import de.vw.mib.graphics.Graphics3D;
 import de.vw.mib.graphics.Rectangle;
@@ -104,21 +103,13 @@ public final class OffroadInstruments implements InstrumentProvider {
             }
             if (stockValue == null) throw new IllegalStateException("missing instrument font");
             if (frame == null) throw new IllegalStateException("missing stock instrument frame");
-            final OffroadFace.DrivetrainUI drivetrain;
-            if (grade) drivetrain = null;
-            else {
-                AbstractWidget frameWidget = (AbstractWidget)frame;
-                drivetrain = new OffroadFace.DrivetrainUI(frameWidget);
-                frameWidget.setUI(drivetrain);
-            }
-            frame.set_alpha(255);
-            frame.set_visible(!grade);
             int size = grade ? Math.min(frame.get_width(), frame.get_height())*204/254
                     : OffroadFace.drivetrainSize(frame.get_width(), frame.get_height());
             if (size <= 0) throw new IllegalStateException("invalid instrument size");
             int x = frame.get_x()+(frame.get_width()-size)/2;
             int y = frame.get_y()+(frame.get_height()-size)/2;
             final OffroadFace face = grade ? new OffroadFace(0, size, x, y) : null;
+            final OffroadFace.Drivetrain drivetrain = grade ? null : new OffroadFace.Drivetrain(frame);
             final TextArea[] labels = new TextArea[grade ? 1 : 10];
             final boolean[] highlighted = new boolean[4];
             TextArea rollLabel = null;
@@ -145,7 +136,7 @@ public final class OffroadInstruments implements InstrumentProvider {
             }
             final TextArea bank = rollLabel;
             WidgetModel[] old = list.getChildren();
-            int labelStart=old.length+(grade ? 4 : 0);
+            int labelStart=old.length+(grade ? 4 : 1);
             WidgetModel[] all = new WidgetModel[labelStart+labels.length];
             System.arraycopy(old, 0, all, 0, old.length);
             if (grade) {
@@ -153,7 +144,7 @@ public final class OffroadInstruments implements InstrumentProvider {
                 all[old.length+1]=bank;
                 all[old.length+2]=new OffroadFace(OffroadFace.REFERENCE,size,x,y);
                 all[old.length+3]=new OffroadFace(OffroadFace.BEZEL,size,x,y);
-            }
+            } else all[old.length]=drivetrain;
             System.arraycopy(labels, 0, all, labelStart, labels.length);
             for (int i = old.length; i < all.length; i++) all[i].init(list.getView());
             list.setChildren(all);

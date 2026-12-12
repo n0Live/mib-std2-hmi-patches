@@ -59,7 +59,7 @@ public final class VerifyOffroad {
         AwdTelemetry.Reading reading=null;
         for (int step=0;step<=10;step++) {
             double velocity=(direction==1 ? -1 : 1)*(8+step*0.45)/3.6;
-            double lateral=-0.01+velocity*Math.toRadians(yaw)/9.80665
+            double lateral=velocity*Math.toRadians(yaw)/9.80665
                     +Math.sin(Math.toRadians(bank))*Math.sqrt(1-Math.pow(0.5/9.80665,2));
             String imu=",\"lateral_g\":"+lateral+",\"lateral_quality_raw\":0,\"yaw_quality_raw\":0,"
                     +"\"yaw_sign_raw\":"+(yaw<0?1:0)+",\"yaw_rate_magnitude_deg_s\":"+Math.abs(yaw);
@@ -113,12 +113,16 @@ public final class VerifyOffroad {
         require(HmiTiming.read()[2]==0,"timing disabled");
         AwdTelemetry.Heartbeat parked=new AwdTelemetry.Heartbeat();
         AwdTelemetry.Reading tilt=null;
+        String levelBank=",\"lateral_g\":0,\"lateral_quality_raw\":0,\"yaw_quality_raw\":0,"
+                +"\"yaw_sign_raw\":0,\"yaw_rate_magnitude_deg_s\":0";
         for (int i=0;i<=8;i++) {
-            AwdTelemetry.Snapshot frame=motion(i,3,false,"",0,i==8 ? 0.523 : 0.492);
+            AwdTelemetry.Snapshot frame=motion(i,3,false,levelBank,0,i==8 ? 0.523 : 0.492);
             tilt=parked.accept(frame,1000+i*125);
         }
         require(tilt.stationary && tilt.estimatedGrade(2000)>5.0 && tilt.estimatedGrade(2000)<5.15,
                 "zero speed supports a smoothed grade with unknown wheel direction");
+        require(tilt.estimatedRoll(2000)==0 && OffroadInstruments.rollText(tilt.estimatedRoll(2000)).isEmpty(),
+                "zero lateral acceleration at a stop shows no roll");
         require(!parked.accept(motion(9,0,false),2125).stationary,"movement leaves stationary estimator");
         checkCompensation(0);
         checkCompensation(1);
@@ -226,9 +230,14 @@ public final class VerifyOffroad {
                 "independent wheel sprite has a transparent surround");
         int dialSize = OffroadFace.textureSize(OffroadFace.DRIVETRAIN);
         byte[] dial = OffroadFace.rgba(OffroadFace.DRIVETRAIN);
-        require(dialSize == 256 && dial.length == dialSize*dialSize*4 && (dial[3]&255) < 8
-                && (dial[(dialSize*75/100*dialSize+dialSize/2)*4+3]&255) >= 240,
-                "bundled drivetrain artwork with transparent bezel surround");
+        int clutchPixels=0;
+        for (int y=155; y<175; y++) for (int x=110; x<145; x++)
+            if ((dial[(y*dialSize+x)*4+3]&255)>=240) clutchPixels++;
+        require(dialSize == 256 && dial.length == dialSize*dialSize*4
+                && dial[(40*dialSize+80)*4+3]==0 && dial[(90*dialSize+128)*4+3]==0
+                && (dial[(135*dialSize+128)*4+3]&255)==128
+                && clutchPixels>20,
+                "transparent artwork exposes the stock dial and keeps the clutch graphic and label backing");
         System.out.println("AWDOffroad instruments: provider, rounding, heartbeat, TTL and horizon checks passed");
     }
 
