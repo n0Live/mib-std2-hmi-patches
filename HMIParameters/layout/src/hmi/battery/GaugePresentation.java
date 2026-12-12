@@ -68,7 +68,7 @@ final class GaugePresentation {
         if (sport) {
             String shown = SportStyle.sevenSegment(gauge, raw, fahrenheit, label);
             if (shown == null) shown = plainText(gauge, raw, fahrenheit, true);
-            SportStyle.fit(gauge, label, shown);
+            SportStyle.fit(label, shown);
             return shown;
         }
         return plainText(gauge, raw, fahrenheit, false);

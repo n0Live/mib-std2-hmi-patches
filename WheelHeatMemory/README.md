@@ -1,4 +1,4 @@
-# WheelHeatMemory v4
+# WheelHeatMemory
 
 Remembers the confirmed steering wheel heating level for each driver profile. It restores the level after a confirmed manual profile switch and clears the relevant record when the profile is reset. Automatic key-based profile selection at startup is outside this patch's coverage.
 

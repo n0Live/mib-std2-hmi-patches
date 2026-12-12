@@ -1,5 +1,7 @@
 package hmi.battery;
 
+import hmi.patches.log.PatchLogger;
+
 /**
  * Freshness of one vehicle signal. A reading stays visible while the last valid sample is
  * younger than {@code hold}; invalid samples and a lost availability flag hide it only after
@@ -16,6 +18,7 @@ final class Hold {
     private long good;
     private long badSince;
     private long offSince;
+    private long checkedAt = Long.MIN_VALUE;
     private boolean available;
     private boolean shown;
     private long hiddenAt;
@@ -28,6 +31,7 @@ final class Hold {
     }
 
     void sample(boolean ok, long now, String detail) {
+        resetAfterClockRollback(now);
         if (ok) {
             // Samples come every 7.5-10.6 s on a P0480T unit; log only a new longest gap or an
             // unusual one, so the 120-line budget lasts a whole drive.
@@ -47,6 +51,7 @@ final class Hold {
     }
 
     void availability(boolean ok, long now, String detail) {
+        resetAfterClockRollback(now);
         if (ok != available)
             log("GAUGES AVAILABLE " + name + " " + ok + " " + detail);
         if (ok)
@@ -57,25 +62,33 @@ final class Hold {
     }
 
     /**
-     * Null while the reading may be shown, otherwise why it is hidden. A clock set behind a
-     * stored time makes that time unknown: the sample counts as stale and an unavailable or
-     * invalid period as long enough, until a new valid sample or availability message arrives.
+     * Null while the reading may be shown, otherwise why it is hidden. Discard times from
+     * before a rollback so the previous sample cannot reappear as the clock catches up.
      */
     String reason(long now) {
-        if (!available && (offSince == 0 || expired(now - offSince, grace)))
+        if (resetAfterClockRollback(now))
+            return "clock rollback";
+        if (!available && (offSince == 0 || now - offSince >= grace))
             return "unavailable";
         if (good == 0)
             return "nodata";
-        if (badSince != 0 && expired(now - badSince, grace))
+        if (badSince != 0 && now - badSince >= grace)
             return "invalid";
         long age = now - good;
-        if (age < 0 || age > hold)
+        if (age > hold)
             return "stale age=" + age;
         return null;
     }
 
-    private static boolean expired(long elapsed, long limit) {
-        return elapsed < 0 || elapsed >= limit;
+    private boolean resetAfterClockRollback(long now) {
+        boolean rollback = now < checkedAt;
+        checkedAt = now;
+        if (!rollback) return false;
+        good = 0;
+        badSince = 0;
+        offSince = 0;
+        hiddenAt = 0;
+        return true;
     }
 
     boolean fresh(long now) {
@@ -92,10 +105,10 @@ final class Hold {
         return ok;
     }
 
-    private static void log(String message) {
-        if (logged >= LOG_LIMIT)
+    private static synchronized void log(String message) {
+        if (!PatchLogger.isDebug() || logged >= LOG_LIMIT)
             return;
         logged++;
-        GaugeLog.info(logged == LOG_LIMIT ? message + " (log limit reached)" : message);
+        PatchLogger.PARAMETERS.trace(logged == LOG_LIMIT ? message + " (log limit reached)" : message);
     }
 }

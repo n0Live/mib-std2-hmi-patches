@@ -10,15 +10,19 @@ import java.util.HashSet;
 import java.util.Properties;
 import java.util.Set;
 
-final class WheelHeatStore {
+final class WheelHeatStore implements Runnable {
     private static final String DEFAULT_PATH = "/tsd/var/wheel-heat-memory.properties";
+    private final File file = new File(System.getProperty("hmi.wheelheat.memory.path", DEFAULT_PATH));
     private final Properties values = new Properties();
     private final Set pendingRemovals = new HashSet();
     private boolean loaded;
     private boolean dirty;
     private boolean pendingResetAll;
+    private boolean writerRunning;
+    private boolean corruptPrimary;
+    private boolean loadFailed;
 
-    int stepFor(int profile) {
+    synchronized int stepFor(int profile) {
         if (dirty) {
             flush();
         } else {
@@ -31,7 +35,7 @@ final class WheelHeatStore {
         return 0;
     }
 
-    void save(int profile, int step) {
+    synchronized void save(int profile, int step) {
         load();
         String key = Integer.toString(profile);
         String value = Integer.toString(step);
@@ -44,7 +48,7 @@ final class WheelHeatStore {
         writeIfReady();
     }
 
-    void copy(int source, int target) {
+    synchronized void copy(int source, int target) {
         int step = stepFor(source);
         String event = " source=" + source + " target=" + target;
         if (step != 0) {
@@ -58,7 +62,7 @@ final class WheelHeatStore {
         }
     }
 
-    void reset(int profile) {
+    synchronized void reset(int profile) {
         load();
         if (profile == 0) {
             dirty = dirty || !values.isEmpty() || !loaded;
@@ -77,33 +81,15 @@ final class WheelHeatStore {
         writeIfReady();
     }
 
-    private static File path() {
-        return new File(System.getProperty("hmi.wheelheat.memory.path", DEFAULT_PATH));
-    }
-
     private void load() {
         if (loaded) {
             return;
         }
-        File file = null;
         try {
-            file = path();
             if (file.getParentFile() == null || !file.getParentFile().isDirectory()) {
                 throw new IOException("storage directory unavailable");
             }
-            File backup = new File(file.getPath() + ".bak");
-            if (!file.exists() && backup.exists() && !backup.renameTo(file)) {
-                throw new IOException("could not recover " + backup);
-            }
-            Properties stored = new Properties();
-            if (!pendingResetAll && file.exists()) {
-                FileInputStream input = new FileInputStream(file);
-                try {
-                    stored.load(input);
-                } finally {
-                    input.close();
-                }
-            }
+            Properties stored = pendingResetAll ? new Properties() : readStored(file);
             // Disk values are older than changes made while storage was unavailable.
             stored.keySet().removeAll(pendingRemovals);
             stored.putAll(values);
@@ -112,16 +98,45 @@ final class WheelHeatStore {
             pendingRemovals.clear();
             pendingResetAll = false;
             loaded = true;
-        } catch (IOException e) {
-            log("LOAD_FAILED path=" + file + " " + e);
-        } catch (IllegalArgumentException e) {
-            log("LOAD_FAILED path=" + file + " " + e);
-        } catch (SecurityException e) {
-            log("LOAD_FAILED path=" + file + " " + e);
+            loadFailed = false;
+            writeIfReady();
+        } catch (Exception e) {
+            if (!loadFailed) log("LOAD_FAILED path=" + file + " " + e);
+            loadFailed = true;
         }
     }
 
-    void flush() {
+    private Properties readStored(File file) throws IOException {
+        if (file.exists()) {
+            try {
+                return read(file);
+            } catch (IllegalArgumentException malformed) {
+                corruptPrimary = true;
+                dirty = true;
+                log("LOAD_FAILED path=" + file + " " + malformed);
+            }
+        }
+        File backup = new File(file.getPath() + ".bak");
+        if (backup.exists()) {
+            try {
+                dirty = true;
+                return read(backup);
+            } catch (IllegalArgumentException malformed) {
+                log("LOAD_FAILED path=" + backup + " " + malformed);
+            }
+        }
+        return new Properties();
+    }
+
+    private static Properties read(File file) throws IOException {
+        Properties result = new Properties();
+        FileInputStream input = new FileInputStream(file);
+        try { result.load(input); }
+        finally { input.close(); }
+        return result;
+    }
+
+    synchronized void flush() {
         if (dirty) {
             load();
             writeIfReady();
@@ -129,43 +144,76 @@ final class WheelHeatStore {
     }
 
     private void writeIfReady() {
-        if (!loaded || !dirty) {
-            return;
-        }
-        File file = null;
+        if (!loaded || !dirty || writerRunning) return;
         try {
-            file = path();
-            File temporary = new File(file.getPath() + ".tmp");
-            FileOutputStream output = new FileOutputStream(temporary);
-            try {
-                values.store(output, "WheelHeatMemory");
-                output.getFD().sync();
-            } finally {
-                output.close();
-            }
-            if (!temporary.renameTo(file)) {
-                // Windows cannot rename over an existing file. QNX uses the atomic path above.
-                File backup = new File(file.getPath() + ".bak");
-                if (!file.isFile() || backup.exists() || !file.renameTo(backup)) {
-                    throw new IOException("could not replace " + file);
-                }
-                if (!temporary.renameTo(file)) {
-                    if (!backup.renameTo(file)) {
-                        throw new IOException("replacement failed; original retained at " + backup);
-                    }
-                    throw new IOException("could not replace " + file);
-                }
-                if (!backup.delete()) {
-                    log("WRITE_WARNING old copy retained at " + backup);
-                }
-            }
-            dirty = false;
-            log("STORE_WRITTEN path=" + file);
-        } catch (IOException e) {
-            log("WRITE_FAILED path=" + file + " " + e);
-        } catch (SecurityException e) {
-            log("WRITE_FAILED path=" + file + " " + e);
+            Thread writer = new Thread(this, "HMI wheel heat preferences");
+            writer.setDaemon(true);
+            writer.setPriority(Thread.MIN_PRIORITY);
+            writer.start();
+            writerRunning = true;
+        } catch (RuntimeException e) {
+            log("WRITE_FAILED " + e);
         }
+    }
+
+    public void run() {
+        boolean reported = false;
+        for (;;) {
+            Properties snapshot = new Properties();
+            boolean quarantine;
+            synchronized (this) {
+                if (!dirty) {
+                    writerRunning = false;
+                    return;
+                }
+                snapshot.putAll(values);
+                quarantine = corruptPrimary;
+                dirty = false;
+            }
+            try {
+                write(file, snapshot, quarantine);
+                synchronized (this) { corruptPrimary = false; }
+                reported = false;
+            } catch (Exception e) {
+                synchronized (this) { dirty = true; }
+                if (!reported) log("WRITE_FAILED " + e);
+                reported = true;
+                try { Thread.sleep(5000); }
+                catch (InterruptedException stop) {
+                    synchronized (this) { writerRunning = false; }
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    private static void write(File file, Properties snapshot, boolean quarantine) throws IOException {
+        File temporary = new File(file.getPath() + ".tmp");
+        File backup = new File(file.getPath() + ".bak");
+        FileOutputStream output = new FileOutputStream(temporary);
+        try {
+            snapshot.store(output, "WheelHeatMemory");
+            output.getFD().sync();
+        } finally {
+            output.close();
+        }
+        if (quarantine && file.exists()) {
+            File rejected = new File(file.getPath() + ".corrupt");
+            if (!rejected.exists() && !file.renameTo(rejected))
+                throw new IOException("could not preserve " + file);
+        }
+        if (!temporary.renameTo(file)) {
+            // Windows cannot rename over an existing file. QNX uses the atomic path above.
+            if (!file.isFile() || (backup.exists() && !backup.delete()) || !file.renameTo(backup))
+                throw new IOException("could not replace " + file);
+            if (!temporary.renameTo(file)) {
+                if (!backup.renameTo(file))
+                    throw new IOException("replacement failed; original retained at " + backup);
+                throw new IOException("could not replace " + file);
+            }
+        }
+        if (backup.exists() && !backup.delete()) log("WRITE_WARNING old copy retained at " + backup);
     }
 
     static void log(String message) {
@@ -174,8 +222,6 @@ final class WheelHeatStore {
                 || message.startsWith("QUEUE_FAILED") || message.startsWith("COPY_TARGET_MISMATCH")
                 || message.startsWith("COPY_SOURCE_UNAVAILABLE")) {
             PatchLogger.WHEEL_HEAT.warn(message);
-        } else if (message.startsWith("STORE_WRITTEN")) {
-            PatchLogger.WHEEL_HEAT.trace(message);
         } else {
             PatchLogger.WHEEL_HEAT.info(message);
         }

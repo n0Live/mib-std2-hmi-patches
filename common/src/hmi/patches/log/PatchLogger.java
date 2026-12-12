@@ -12,6 +12,7 @@ public final class PatchLogger implements Runnable {
     public static final PatchLogger WHEEL_HEAT = new PatchLogger("WheelHeatMemory");
     public static final PatchLogger SPEED_WARNING = new PatchLogger("SpeedWarnFix");
     public static final PatchLogger QI_CHARGE = new PatchLogger("QiChargeIcon");
+    public static final PatchLogger AWD = new PatchLogger("AWDOffroad");
 
     private static final int DEBUG = 0;
     private static final int INFO = 1;

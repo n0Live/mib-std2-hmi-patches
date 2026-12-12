@@ -4,4 +4,4 @@ On affected MST2 units with Virtual Cockpit, the cluster can report `speedWarnin
 
 Build from the [project root](../README.md#build-with-docker) using the `speed-warning` option. Add `dist/SpeedWarnFix.jar` to the HMI's `-Xbootclasspath/p` and restart the HMI.
 
-The patch replaces `ASLCarBordComputerHsmTarget`. Search `sloginfo` for `[SpeedWarnFix]` to see requests, confirmation, and errors. The Java source already contains the corrected numeric constants.
+The build inserts a call into each of the three stock `ASLCarBordComputerHsmTarget` menu update handlers. Search `sloginfo` for `[SpeedWarnFix]` to see requests, confirmation, and errors.

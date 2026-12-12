@@ -1,6 +1,6 @@
 param(
     [string]$Firmware,
-    [ValidateSet('all', 'parameters', 'wheel-heat', 'speed-warning', 'qi-charge')]
+    [ValidateSet('all', 'parameters', 'wheel-heat', 'speed-warning', 'qi-charge', 'awd')]
     [string]$Project,
     [string]$JdkHome,
     [string]$Python = 'python'

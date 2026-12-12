@@ -11,26 +11,53 @@ Adds gauges to the MIB2 STD2 Sport and Off-road screens.
 
 Valid transmission temperature readings below the scale minimum remain visible. The needle stays at the start of the scale. An unavailable reading shows `- - -`.
 
-Battery voltage and transmission oil temperature come with the mid-frequency vehicle data, 7.5–11.9 s apart on a P0480T unit. The last valid reading stays visible for 30 s, and invalid or unavailable states shorter than 3 s are ignored, so these gauges do not drop to `- - -` between samples. Torque and engine speed keep the 5 s limit.
+Battery voltage and transmission oil temperature keep the last valid reading
+for 30 seconds and allow up to 3 seconds of invalid or unavailable status.
+Torque and engine speed use a five-second freshness limit. External
+instruments can use the shared five-second hold per field measured from the
+original sample time. When the clock moves behind a stored timestamp, the
+corresponding built-in gauge waits for a new valid sample.
 
-Each tube keeps its selected gauge independently. The patch saves the selection to `/tsd/var/hmi-battery.selection` after scrolling settles and restores it when Sport or Off-road opens, including when the HMI starts on that screen.
+Each tube keeps its selected gauge independently. The patch saves the selection to `/tsd/var/hmi-parameters.selection` after scrolling settles and restores it when Sport or Off-road opens, including when the HMI starts on that screen.
 
 The Off-road popup opened by the drive mode selector offers the same gauges.
 
+### External instruments
+
+Implement [InstrumentProvider](src/hmi/parameters/InstrumentProvider.java)
+with a public no-argument constructor. In the add-on JAR, create
+`META-INF/services/hmi.parameters.InstrumentProvider` and list the fully
+qualified provider class names, one per line. The file uses UTF-8 and accepts
+`#` comments. Add the JAR to the HMI's `-Xbootclasspath/p:` alongside
+`HMIParameters.jar`.
+
+The panel calls `instrumentsFor(screen)` with `SPORT`, `OFFROAD` for the
+menu screen, or `DRIVE_MODE_OFFROAD` for the drive mode popup. A provider can
+return a different set of instruments on each screen. Return an empty array
+or `null` for screens where the add-on offers no instruments. Several JARs
+can register providers at the same time.
+
+Each add-on supplies its own data and rendering. Give each instrument a
+stable, unique ID beginning with `ListItem_`. Built-in IDs take precedence
+over conflicting external IDs. The panel appends the available entries and
+saves their IDs with the built-in choices. If an add-on is removed, the
+panel shows an available gauge and retains the saved choice until the
+driver selects another one.
+
 Battery and gearbox icons align with the stock image widget where available. The Off-road gearbox reading is centered and includes a degree sign. Sport shows the gearbox temperature as three digits with leading zeroes.
 
-On Sport, each gauge copies the value box, font and icon position of a stock temperature entry in its tube (engine oil first, then coolant). The icon moves into the gauge widget like the stock icon, so the 234 px side tubes scale it the same way as the 300 px middle tube. Where the stock entry uses the seven-segment look, the reading uses the firmware's seven-segment characters (U+F810–U+F819, point U+F81B, hyphen U+F81C) over an unlit `888` background, like the stock oil and coolant temperatures: gearbox oil and torque as three digits, engine speed as four, battery voltage as `dd.dd`, all with leading zeroes, and hyphens while no value is known.
-
-Sport screen before and after these changes, with the added gauge in the left tube and the stock engine oil and coolant temperatures in the middle and right tubes:
-
-![Gearbox oil temperature in the left Sport tube, before and after](docs/sport-gearbox-before-after.jpg)
-
-![Battery voltage in the left Sport tube, before and after](docs/sport-battery-before-after.jpg)
+Sport gauges use the corresponding stock text box, icon position and font.
+Values keep the stock font size when the displayed text fits. When the
+stock widget indicates seven-segment formatting, the patch uses the
+firmware's digit glyphs over an unlit background. VW uses four digits for
+engine speed, including leading zeroes. Amundsen uses as many digits as needed.
 
 The needle and value turn red from 5000 RPM for diesel engines or 6000 RPM for petrol engines. Battery voltage turns red at or below 11.5 V (11.8 V with fresh, positive engine RPM) or at or above 15.2 V. The gearbox oil, coolant, and engine oil temperature limits are 135 °C, 115 °C, and 125 °C respectively, with red shown above the limit.
 
-The build embeds the PNG assets from `resources/hmi/gauges` and verifies the gauge layout and thresholds.
+The build embeds the PNG assets from `artwork/` and verifies the gauge layout and thresholds.
+
+Sport layout comparisons for [battery voltage](docs/sport-battery-before-after.jpg) and [transmission oil temperature](docs/sport-gearbox-before-after.jpg).
 
 Build from the [project root](../README.md#build-with-docker) using the `parameters` option. Add `dist/HMIParameters.jar` to the HMI's `-Xbootclasspath/p` and restart the HMI.
 
-Search `sloginfo` for `[HMIParameters]`. Gauge diagnostics (sample gaps, shown and hidden changes with their reason, the stock Sport widget tree) are also written to `/dev/shmem/hmiparameters-gauges.log` (at most 600 lines), because `slog` wraps within minutes. The file lives in RAM, so copy it before the unit shuts down. Enable `-Dhmi.log.level=DEBUG` to capture DSI details and gauge selection restores in the [shared log](../README.md#logging).
+Search `sloginfo` for `[HMIParameters]`. Enable `-Dhmi.log.level=DEBUG` to capture DSI details, signal hold transitions, Sport widget geometry and gauge selection restores in the [shared log](../README.md#logging).

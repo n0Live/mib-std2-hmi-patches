@@ -9,10 +9,10 @@ import de.vw.mib.widgets.models.WidgetModel;
 import java.util.List;
 import java.util.Locale;
 
-final class StockTemperatures {
+public final class StockTemperatures {
     private StockTemperatures() {}
 
-    static void refresh(WidgetModel[] masters, AbstractViewHandler owner) {
+    public static void refresh(WidgetModel[] masters, AbstractViewHandler owner) {
         refresh(masters, owner.hmiUsesFahrenheit());
     }
 
@@ -45,7 +45,6 @@ final class StockTemperatures {
     private static void tint(ListItemModel item, int threshold) {
         TextAreaModel value = findValue(item);
         if (value == null) return;
-        SportStyle.logStockText(item, value);
         boolean red = number(value.get_text()) > threshold;
         GaugePresentation.tintValue(value, red);
         tintNeedles(item, red);

@@ -1,14 +1,20 @@
 package hmi.battery;
 
+import de.vw.mib.animation.control.AnimationManager;
 import de.vw.mib.configuration.ConfigurationManager;
 import de.vw.mib.graphics.Color;
 import de.vw.mib.graphics.Graphics3D;
 import de.vw.mib.graphics.Insets;
+import de.vw.mib.graphics.Rectangle;
 import de.vw.mib.graphics.drawable.DrawableManager;
 import de.vw.mib.graphics.drawable.image.ImageDrawable;
+import de.vw.mib.graphics.drawable.image.ScaleImageDrawable;
 import de.vw.mib.graphics.font.FontAttribs;
 import de.vw.mib.graphics.image.BufferImage;
 import de.vw.mib.graphics.image.Image;
+import de.vw.mib.graphics.image.ImageFormat;
+import de.vw.mib.graphics.image.ImageManager;
+import de.vw.mib.graphics.image.ScaleImage;
 import de.vw.mib.widgets.models.InstrumentsModel;
 import de.vw.mib.widgets.models.StaticImageModel;
 import de.vw.mib.widgets.models.TextAreaModel;
@@ -29,11 +35,19 @@ import de.vw.mib.widgets.internal.ServiceManager;
 import de.vw.mib.widgets.models.FlowListModel;
 import de.vw.mib.widgets.models.ListItemModel;
 import de.vw.mib.widgets.models.WidgetModel;
+import de.vw.mib.widgets.ui.WidgetUI;
+import hmi.parameters.Instrument;
+import hmi.parameters.InstrumentPanel;
+import hmi.parameters.InstrumentProvider;
+import hmi.parameters.ReadingHold;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.*;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 import java.util.Vector;
 import java.util.jar.JarFile;
@@ -54,19 +68,31 @@ public final class VerifyGaugeLayout {
     }
 
     public static void main(String[] args) throws Exception {
-        Path selections = Files.createTempFile("hmi-gauges-", ".properties");
+        String providerCheck = args.length > 1 ? args[1] : "";
+        checkProviders(providerCheck);
+        if ("with-providers".equals(providerCheck)) return;
+        checkReadingHold();
+        Path selectionDirectory = Files.createTempDirectory("hmi-gauges-");
+        selectionDirectory.toFile().deleteOnExit();
+        Path storage = selectionDirectory.resolve("late-storage");
+        storage.toFile().deleteOnExit();
+        Path selections = storage.resolve("selections.properties");
         System.setProperty("hmi.parameters.selection.path", selections.toString());
         selections.toFile().deleteOnExit();
         ServiceManager.loggerFactory = new EmptyLoggerFactory();
         de.vw.mib.animation.internal.ServiceManager.loggerFactory = ServiceManager.loggerFactory;
+        ServiceManager.animationManager = (AnimationManager) proxy(AnimationManager.class,
+                VerifyGaugeLayout::primitiveDefault);
         ServiceManager.configurationManager = (ConfigurationManager) proxy(ConfigurationManager.class,
                 (p,m,a) -> {
                     if (m.getName().equals("getPrimaryFuelType")) return primaryFuel;
                     return m.getName().equals("getCurrentGuiLanguage") ? "en" : false;
                 });
+        if ("with-addon".equals(providerCheck)) checkOffroadRendering();
         try (JarFile jar = new JarFile(args[0])) {
             for (String filename : new String[]{"battery.png", "gearbox-c.png", "gearbox-f.png"}) {
-                BufferedImage image = ImageIO.read(jar.getInputStream(jar.getJarEntry("hmi/gauges/" + filename)));
+                check(jar.getJarEntry("hmi/gauges/" + filename) == null, "source image packed in the JAR");
+                BufferedImage image = ImageIO.read(Paths.get(args[2], filename).toFile());
                 ByteBuffer buffer = IconPixels.buffer(filename);
                 check(buffer.isDirect() && buffer.remaining() == 54 * 54 * 4, "RGBA buffer");
                 for (int y = 0; y < 54; y++) {
@@ -107,8 +133,8 @@ public final class VerifyGaugeLayout {
         gearboxValue.set_alignmentHorizontal(TextAreaModel.ALIGNMENTHORIZONTAL_LEFT);
         gearboxValue.set_padding(new Insets(2, 6, 3, 0));
         GaugeDecoration.attachUnit(gearbox, Gauge.GEARBOX, true);
-        check(gearboxValue.get_x() * 2 + gearboxValue.get_width() == gearboxList.get_width(),
-                "gearbox label centered within the gauge");
+        check(gearboxValue.get_x() * 2 + gearboxValue.get_width() == gearboxList.get_width() + 8,
+                "gearbox label matches the stock temperature label offset");
         check(gearboxValue.get_alignmentHorizontal() == TextAreaModel.ALIGNMENTHORIZONTAL_CENTER,
                 "gearbox text centered inside the label");
         check(gearboxValue.get_padding().left == gearboxValue.get_padding().right,
@@ -156,27 +182,242 @@ public final class VerifyGaugeLayout {
         System.out.println("Offroad unit, icon alignment, temperature text and RPM verified.");
     }
 
+    private static void checkProviders(String scenario) throws Exception {
+        Class<?> registry = Class.forName("hmi.parameters.Instruments");
+        Method forScreen = accessibleMethod(registry, "forScreen", String.class);
+        Instrument[] sport = (Instrument[]) forScreen.invoke(null, InstrumentProvider.SPORT);
+        Instrument[] offroad = (Instrument[]) forScreen.invoke(null, InstrumentProvider.OFFROAD);
+        Instrument[] popup = (Instrument[]) forScreen.invoke(null, InstrumentProvider.DRIVE_MODE_OFFROAD);
+        if ("with-providers".equals(scenario)) {
+            check(sport.length == 5 && "ListItem_ExternalSport".equals(sport[4].id()), "external Sport gauge");
+            check(offroad.length == 4 && "ListItem_ExternalOffroad".equals(offroad[3].id()), "menu-only gauge");
+            check(popup.length == 4 && "ListItem_ExternalPopup".equals(popup[3].id()), "DriveMode-only gauge");
+            check(SportProvider.created == 1, "duplicate provider class should be instantiated once");
+            for (int i = 0; i < 4; i++) check(sport[i] instanceof BuiltinInstrument, "built-in ID takes precedence");
+            System.out.println("Two boot classpath providers and independent screen selection verified.");
+            return;
+        }
+        boolean addon = "with-addon".equals(scenario);
+        check(sport.length == 4 && popup.length == (addon ? 5 : 3), "Sport and DriveMode provider");
+        check(offroad.length == (addon ? 5 : 3), "main Off-road provider");
+        if (addon) {
+            for (Instrument[] entries : new Instrument[][]{offroad, popup}) {
+                check("ListItem_OffroadDrivetrain".equals(entries[3].id()), "appended drivetrain");
+                check("ListItem_OffroadGrade".equals(entries[4].id()), "appended grade");
+            }
+        }
+    }
+
+    private static void checkOffroadRendering() throws Exception {
+        Class<?> registry = Class.forName("hmi.parameters.Instruments");
+        Method forScreen = accessibleMethod(registry, "forScreen", String.class);
+        ImageManager previous = ServiceManager.imageManager;
+        try {
+            Instrument[] offroad = (Instrument[]) forScreen.invoke(null, InstrumentProvider.OFFROAD);
+            Instrument[] popup = (Instrument[]) forScreen.invoke(null, InstrumentProvider.DRIVE_MODE_OFFROAD);
+            checkDrivetrainPaint(offroad[3], true, 254, 0x548ca3c8);
+            checkDrivetrainPaint(popup[3], true, 320, 0xb27748da);
+            checkDrivetrainPaint(popup[3], false, 254, 0x758266bd);
+        } finally {
+            ServiceManager.imageManager = previous;
+        }
+        System.out.println("AWD rendering verified for both Off-road screens and alternate skin layers.");
+    }
+
+    private static void checkDrivetrainPaint(Instrument instrument, boolean withHighlight, int size,
+                                            int rimColor) throws Exception {
+        int tick = (127*254+216)*4;
+        int edge = (127*254+228)*4;
+        ByteBuffer stockPixels = ByteBuffer.allocateDirect(254*254*4);
+        stockPixels.putInt(tick, 0xff9030ff);
+        stockPixels.putInt(edge, rimColor);
+        BufferImage stockRim = new BufferImage(1, stockPixels, ImageFormat.FORMAT_RGBA8, 254, 254, false);
+        BufferImage highlight = new BufferImage(2, ByteBuffer.allocateDirect(254*254*4),
+                ImageFormat.FORMAT_RGBA8, 254, 254, false);
+        ServiceManager.imageManager = (ImageManager) proxy(ImageManager.class, (p,m,a) -> {
+            if (!m.getName().equals("getImageFromCurrentSkin")) return primitiveDefault(p,m,a);
+            int id = ((ScaleImage) a[0]).getImageId();
+            if (id == 1) return stockRim;
+            if (id == 2 && withHighlight) return highlight;
+            throw new AssertionError("unexpected skin image " + id);
+        });
+
+        ListItem list = list("ListItem_SteeringAngle", size);
+        Instruments frame = gaugeWidget("Instruments_SteeringAngle", size);
+        WidgetUI stockUI = (WidgetUI) proxy(WidgetUI.class, VerifyGaugeLayout::primitiveDefault);
+        frame.setUI(stockUI);
+        // Firmware assigns these fields during widget initialization.
+        setInstrumentImage(frame, "backgroundImage", new Image(new ScaleImage(1, new Insets(),
+                ScaleImage.SCALEMODE_INTERPOLATE)));
+        setInstrumentImage(frame, "foregroundImage", withHighlight
+                ? new Image(new ScaleImage(2, new Insets(), ScaleImage.SCALEMODE_INTERPOLATE)) : new Image());
+        TextArea value = text("TextArea_SteeringAngle_Value", 92, 104, 78, 45, new FontAttribs("default", 30));
+        frame.setChildren(new WidgetModel[]{value});
+        list.setChildren(new WidgetModel[]{frame});
+        CloneData data = new CloneData(3, 1);
+        data.widgets[0] = list;
+        data.widgets[1] = frame;
+        data.widgets[2] = value;
+        instrument.mount(data, list, null, false, true);
+        check(frame.getUI() == stockUI && !frame.is_visible(), "drivetrain preserves the stock renderer for reuse");
+        WidgetModel drivetrain = list.getChild(1);
+        check(drivetrain != frame && instrument.id().equals("ListItem_" + drivetrain.get_name())
+                && drivetrain.is_visible(), "drivetrain draws in a separate widget");
+        check(drivetrain.get_width() == size && drivetrain.get_height() == size, "drivetrain matches stock gauge bounds");
+        check(data.widgets[1] == frame && data.widgets[2] == value, "only stock widgets return to the shared pool");
+
+        List<DrawnLayer> drawn = new ArrayList<>();
+        DrawableManager manager = (DrawableManager) proxy(DrawableManager.class, (p,m,a) -> {
+            switch (m.getName()) {
+                case "createScaleImageDrawable": return recordDraws(ScaleImageDrawable.class, drawn);
+                case "createImageDrawable": return recordDraws(ImageDrawable.class, drawn);
+                default: return primitiveDefault(p,m,a);
+            }
+        });
+        Graphics3D graphics = (Graphics3D) proxy(Graphics3D.class,
+                (p,m,a) -> m.getName().equals("getDrawableManager") ? manager : primitiveDefault(p,m,a));
+        Rectangle bounds = new Rectangle(0, 0, size, size);
+        drivetrain.getUI().paint(graphics, null, drivetrain, bounds, bounds, 1f);
+        check(drawn.size() == (withHighlight ? 5 : 4), "drivetrain paints bezel, body, two wheels and the optional highlight");
+        BufferImage bezel = drawn.get(0).image;
+        check(drawn.get(0).width == size && drawn.get(0).height == size, "bezel spans the stock gauge bounds");
+        check(bezel.getBuffer().getInt(tick) == 0 && bezel.getBuffer().getInt(edge) == rimColor,
+                "drivetrain paint removes the steering scale and preserves the current skin's bezel");
+        check(stockPixels.getInt(tick) == 0xff9030ff, "stock steering gauge keeps its scale");
+        DrawnLayer body = drawn.get(1);
+        int bodySize = size*200/254;
+        check(body.width == bodySize && body.height == bodySize && body.x == (size-bodySize)/2
+                && body.y == (size-bodySize)/2, "vehicle artwork stays centered and inside the stock bezel");
+        check(body.image.getWidth() == 256 && body.image.getBuffer().get((90*256+128)*4+3) == 0,
+                "body texture leaves the skin visible through it");
+        check(drawn.get(2).image.getWidth() == 64 && drawn.get(2).image == drawn.get(3).image,
+                "front wheels paint separately over the body");
+        if (withHighlight) check(drawn.get(4).image == highlight, "current skin highlight paints above the vehicle");
+        list.deInit();
+        check(frame.getUI() == stockUI, "closing Off-road leaves the original renderer for the next Sport view");
+    }
+
+    private static void setInstrumentImage(Instruments frame, String property, Image image) throws Exception {
+        Field field = Instruments.class.getDeclaredField(property);
+        field.setAccessible(true);
+        field.set(frame, image);
+    }
+
+    private static Object recordDraws(Class<?> drawable, List<DrawnLayer> drawn) {
+        BufferImage[] images = new BufferImage[2];
+        float[] alpha = {1f};
+        int[] size = new int[2];
+        return proxy(drawable, (p,m,a) -> {
+            switch (m.getName()) {
+                case "setImage":
+                    if (a.length == 1) images[0] = (BufferImage) a[0];
+                    else images[(Integer) a[0]] = (BufferImage) a[1];
+                    return null;
+                case "getImage": return images[a == null ? 0 : (Integer) a[0]];
+                case "setAlpha": alpha[0] = (Float) a[0]; return null;
+                case "setWidth":
+                case "setDestinationWidth": size[0] = (Integer) a[0]; return null;
+                case "setHeight":
+                case "setDestinationHeight": size[1] = (Integer) a[0]; return null;
+                case "draw":
+                    check(alpha[0] == 1f, "fully visible dial draws every layer at full opacity");
+                    drawn.add(new DrawnLayer(images[0], size[0], size[1],
+                            a == null ? 0 : ((Number) a[0]).floatValue(),
+                            a == null ? 0 : ((Number) a[1]).floatValue()));
+                    return null;
+                default: return primitiveDefault(p,m,a);
+            }
+        });
+    }
+
+    private static final class DrawnLayer {
+        final BufferImage image;
+        final int width, height;
+        final float x, y;
+
+        DrawnLayer(BufferImage image, int width, int height, float x, float y) {
+            this.image = image;
+            this.width = width;
+            this.height = height;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    public static final class SportProvider implements InstrumentProvider {
+        static int created;
+
+        public SportProvider() {
+            created++;
+        }
+
+        public Instrument[] instrumentsFor(String screen) {
+            if (DRIVE_MODE_OFFROAD.equals(screen)) throw new IllegalStateException("test provider failure");
+            if (!SPORT.equals(screen)) return null;
+            Instrument sport = new ProviderEntry("ListItem_ExternalSport");
+            return new Instrument[]{sport, sport, new ProviderEntry(Gauge.BATTERY.name)};
+        }
+    }
+
+    public static final class OffroadProvider implements InstrumentProvider {
+        public Instrument[] instrumentsFor(String screen) {
+            if (OFFROAD.equals(screen)) return new Instrument[]{new ProviderEntry("ListItem_ExternalOffroad")};
+            if (DRIVE_MODE_OFFROAD.equals(screen)) return new Instrument[]{new ProviderEntry("ListItem_ExternalPopup")};
+            return null;
+        }
+    }
+
+    private static final class ProviderEntry implements Instrument {
+        private final String id;
+
+        ProviderEntry(String id) {
+            this.id = id;
+        }
+
+        public String id() {
+            return id;
+        }
+
+        public Display mount(CloneData data, ListItemModel template, AbstractViewHandler owner,
+                             boolean sport, boolean master) {
+            throw new AssertionError("registry checks do not mount instruments");
+        }
+    }
+
     private static void checkSelections(Path file) throws Exception {
-        Constructor<BatteryUI> uiConstructor = BatteryUI.class.getDeclaredConstructor(
+        Constructor<InstrumentPanel> uiConstructor = InstrumentPanel.class.getDeclaredConstructor(
                 AbstractViewHandler.class, boolean.class, boolean.class);
         uiConstructor.setAccessible(true);
-        Class<?> slotType = Class.forName("hmi.battery.BatteryUI$Slot");
+        Class<?> slotType = Class.forName("hmi.parameters.InstrumentPanel$Slot");
         Constructor<?> slotConstructor = slotType.getDeclaredConstructor(
-                BatteryUI.class, FlowList.class, ListItemModel.class, int.class);
+                InstrumentPanel.class, FlowList.class, ListItemModel.class, int.class);
         slotConstructor.setAccessible(true);
         Method activate = accessibleMethod(slotType, "activate");
         Method refresh = accessibleMethod(slotType, "refresh", long.class);
-        Method save = accessibleMethod(BatteryUI.class, "saveChoices", boolean.class);
-        Field storedChoices = BatteryUI.class.getDeclaredField("choices");
+        Field storedChoices = InstrumentPanel.class.getDeclaredField("choices");
         storedChoices.setAccessible(true);
-        Properties choices = (Properties) storedChoices.get(null);
+        Object choices = storedChoices.get(null);
+        Class<?> storeType = choices.getClass();
+        Method start = accessibleMethod(storeType, "start");
+        Method ready = accessibleMethod(storeType, "ready");
+        Method get = accessibleMethod(storeType, "get", String.class);
+        Method remember = accessibleMethod(storeType, "remember", String.class, String.class);
+        start.invoke(choices);
+        check(!(Boolean)ready.invoke(choices), "unavailable directory must not look like an empty store");
+        remember.invoke(choices, "TubeTest", Gauge.TORQUE.name);
+        Path available = Files.createTempDirectory(file.getParent().getParent(), "available-");
+        Files.write(available.resolve(file.getFileName()), ("TubeTest=" + Gauge.BATTERY.name + "\n").getBytes("UTF-8"));
+        Files.move(available, file.getParent());
+        for (int attempt = 0; attempt < 80 && !(Boolean)ready.invoke(choices); attempt++) Thread.sleep(50);
+        check((Boolean)ready.invoke(choices), "selection store did not recover when storage appeared");
+        check(Gauge.BATTERY.name.equals(get.invoke(choices, "TubeTest")), "early notification overwrote stored choice");
 
-        check(BatteryUI.isDriveModeOffroad("skin name", "generated.de.vw.mib.car.view.internal.Pmfso"),
+        check(InstrumentPanel.isDriveModeOffroad("skin name", "generated.de.vw.mib.car.view.internal.Pmfso"),
                 "drive mode popup handler");
-        check(!BatteryUI.isDriveModeOffroad("CAR_MAIN_OFFROAD", "generated.de.vw.mib.car.view.internal.Cmop"),
+        check(!InstrumentPanel.isDriveModeOffroad("CAR_MAIN_OFFROAD", "generated.de.vw.mib.car.view.internal.Cmop"),
                 "menu Off-road must keep its existing keys");
-        BatteryUI popup = uiConstructor.newInstance(null, false, true);
-        Method findTemplate = accessibleMethod(BatteryUI.class, "findTemplate", FlowList.class);
+        InstrumentPanel popup = uiConstructor.newInstance(null, false, true);
+        Method findTemplate = accessibleMethod(InstrumentPanel.class, "findTemplate", FlowList.class);
         FlowList popupFlow = new FlowList();
         popupFlow.setWidgetCloneFactory((WidgetCloneFactory) slotConstructor.newInstance(popup, popupFlow, null, 0));
         CloneData labelOnly = gauge("PopupListItem_Title");
@@ -205,7 +446,7 @@ public final class VerifyGaugeLayout {
             flow.setController(controller);
             String key = driveModeOffroad ? "FPA_OFFROAD.Tube1"
                     : sport ? "TubeTest" : "CAR_MAIN_OFFROAD.TubeTest";
-            choices.setProperty(key, Gauge.BATTERY.name);
+            remember.invoke(choices, key, Gauge.BATTERY.name);
             Object slot = slotConstructor.newInstance(uiConstructor.newInstance(owner, sport, driveModeOffroad), flow, null, 0);
             flow.setWidgetCloneFactory((WidgetCloneFactory) slot);
             activate.invoke(slot);
@@ -214,47 +455,82 @@ public final class VerifyGaugeLayout {
             refresh.invoke(slot, now + (driveModeOffroad ? 0 : 750));
             check(flow.get_absSelectedIndex() == 0, "applied selection before the list was ready");
             flow.ready = true;
+            if (!sport) {
+                // The startup layout has selected the saved item but its snap is still in flight.
+                flow.moveTo(2);
+                flow.visibleIndex = 0;
+                flow.snapActive = true;
+            }
             refresh.invoke(slot, now + (driveModeOffroad ? 1 : 1000));
             check(flow.get_absSelectedIndex() == 2, "did not restore saved gauge");
-            check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "startup changed saved choice");
+            check(flow.visibleIndex == 1 && !flow.snapActive, "did not centre the restored gauge");
+            check(Gauge.BATTERY.name.equals(get.invoke(choices, key)), "startup changed saved choice");
             if (!sport) {
                 refresh.invoke(slot, now + 10000);
                 flow.set_absSelectedIndex(0);
                 fireSelection(controller, false);
                 check(flow.get_absSelectedIndex() == 2, "late stock setter reset the restored off-road gauge");
-                check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "late stock setter overwrote saved choice");
+                check(Gauge.BATTERY.name.equals(get.invoke(choices, key)), "late stock setter overwrote saved choice");
             }
 
             flow.moveTo(0);
             fireSelection(controller, sport);
-            check(Gauge.TORQUE.name.equals(choices.getProperty(key)), "selection listener did not record the first item");
+            check(Gauge.TORQUE.name.equals(get.invoke(choices, key)), "selection listener did not record the first item");
             flow.moveTo(2);
             fireSelection(controller, sport);
-            check(Gauge.BATTERY.name.equals(choices.getProperty(key)), "selected the wrong item after skipping a disabled one");
+            check(Gauge.BATTERY.name.equals(get.invoke(choices, key)), "selected the wrong item after skipping a disabled one");
             String finalChoice = Gauge.BATTERY.name;
             if (driveModeOffroad) {
                 flow.moveTo(0);
                 fireSelection(controller, false);
                 finalChoice = Gauge.TORQUE.name;
             }
-            save.invoke(null, false);
-            Field saveAt = BatteryUI.class.getDeclaredField("choicesSaveAt");
-            saveAt.setAccessible(true);
-            check(saveAt.getLong(null) > 0, "selection missing deferred save");
-            saveAt.setLong(null, now - 1);
-            save.invoke(null, false);
+            awaitChoice(file, key, finalChoice);
+        }
+        Constructor<?> createStore = storeType.getDeclaredConstructor(java.io.File.class);
+        createStore.setAccessible(true);
+        Object reopened = createStore.newInstance(file.toFile());
+        start.invoke(reopened);
+        for (int attempt = 0; attempt < 80 && !(Boolean)ready.invoke(reopened); attempt++) Thread.sleep(50);
+        check(Gauge.BATTERY.name.equals(get.invoke(reopened, "TubeTest")), "Sport selection did not reload");
+        check(Gauge.BATTERY.name.equals(get.invoke(reopened, "CAR_MAIN_OFFROAD.TubeTest")), "Off-road selection did not reload");
+        check(Gauge.TORQUE.name.equals(get.invoke(reopened, "FPA_OFFROAD.Tube1")), "drive mode popup selection did not reload");
+
+        String external = "ListItem_OffroadGrade";
+        String key = "CAR_MAIN_OFFROAD.TubeExternal";
+        remember.invoke(choices, key, external);
+        SelectionFlow absent = new SelectionFlow(FlowListModel.OUTLINE_VERTICAL);
+        absent.set_name("TubeExternal");
+        absent.setChildren(new WidgetModel[0]);
+        absent.set_itemCount(2);
+        absent.ready = true;
+        DefaultFlowListController controller = new DefaultFlowListController();
+        absent.setController(controller);
+        Object slot = slotConstructor.newInstance(uiConstructor.newInstance(owner, false, false), absent, null, 0);
+        absent.setWidgetCloneFactory((WidgetCloneFactory)slot);
+        activate.invoke(slot);
+        refresh.invoke(slot, System.currentTimeMillis()+3000);
+        absent.set_absSelectedIndex(0);
+        fireSelection(controller, false);
+        check(external.equals(get.invoke(choices, key)), "stock fallback overwrote missing add-on");
+        absent.moveTo(2);
+        fireSelection(controller, false);
+        check(Gauge.BATTERY.name.equals(get.invoke(choices, key)), "explicit choice replaces missing add-on");
+        System.out.println("Sport, Off-road and drive mode popup selections verified.");
+    }
+
+    private static void awaitChoice(Path file, String key, String expected) throws Exception {
+        for (int attempt = 0; attempt < 80; attempt++) {
             Properties written = new Properties();
             try (java.io.InputStream input = Files.newInputStream(file)) {
                 written.load(input);
+                if (expected.equals(written.getProperty(key))) return;
+            } catch (java.nio.file.NoSuchFileException publishing) {
+                // On Windows the filename can be briefly absent during replacement.
             }
-            check(finalChoice.equals(written.getProperty(key)), "active-screen save did not reach disk");
+            Thread.sleep(50);
         }
-        choices.clear();
-        accessibleMethod(BatteryUI.class, "loadChoices").invoke(null);
-        check(Gauge.BATTERY.name.equals(choices.getProperty("TubeTest")), "Sport selection did not reload");
-        check(Gauge.BATTERY.name.equals(choices.getProperty("CAR_MAIN_OFFROAD.TubeTest")), "Off-road selection did not reload");
-        check(Gauge.TORQUE.name.equals(choices.getProperty("FPA_OFFROAD.Tube1")), "drive mode popup selection did not reload");
-        System.out.println("Sport, Off-road and drive mode popup selections verified.");
+        throw new AssertionError("active-screen save did not reach disk: " + key);
     }
 
     private static Method accessibleMethod(Class<?> type, String name, Class<?>... arguments) throws Exception {
@@ -291,6 +567,8 @@ public final class VerifyGaugeLayout {
             (ListItemModel) gauge(Gauge.BATTERY).widgets[0],
         };
         private int targetIndex;
+        int visibleIndex;
+        boolean snapActive;
         boolean ready;
 
         SelectionFlow(int outline) { this.outline = outline; }
@@ -301,7 +579,11 @@ public final class VerifyGaugeLayout {
         public int getEnabledIndexByAbsIndex(int index) { return index == 2 ? 1 : index == 0 ? 0 : -1; }
         public ListItemModel getItemMaster(int index) { return ready ? items[index] : null; }
         public int getTargetSelectedIndex() { return targetIndex; }
-        public void setTargetSelectedIndex(int index, int direction) { targetIndex = index; }
+        public void setTargetSelectedIndex(int index, int direction) {
+            if (snapActive && targetIndex == index) return;
+            targetIndex = visibleIndex = index;
+        }
+        public void stopSnapAnimation() { snapActive = false; }
         protected void selectedIndexChanged(int previousIndex) { }
 
         void moveTo(int index) {
@@ -486,6 +768,7 @@ public final class VerifyGaugeLayout {
         check(BatteryState.hundredths(t0) == 1470, "battery shown");
         check(BatteryState.hundredths(t0 + 6000) == 1470, "battery held through a 6 s gap");
         check(BatteryState.hundredths(t0 + 31000) == -1, "battery hidden after 30 s without data");
+        check(BatteryState.hundredths(t0 + 1000) == -1, "wall-clock rollback did not revive expired battery data");
         BatteryState.value(14.6f, 1, t0);
         BatteryState.value(Float.NaN, 0, t0 + 100);
         check(BatteryState.hundredths(t0 + 1000) == 1460, "single invalid battery sample ignored");
@@ -498,7 +781,8 @@ public final class VerifyGaugeLayout {
         check(BatteryState.hundredths(off + 1000) == 1440, "short availability drop ignored");
         check(BatteryState.hundredths(off + 3500) == -1, "battery hidden when unavailable for 3 s");
         BatteryState.availability(true);
-        check(BatteryState.hundredths(off + 100) == 1440, "battery back when available again");
+        BatteryState.value(14.4f, 1, System.currentTimeMillis());
+        check(BatteryState.hundredths(System.currentTimeMillis()) == 1440, "battery back after availability and new data");
 
         GaugeSignals.availability(1, new CarViewOption(2, 0), 1);
         GaugeSignals.update(1, 85, 1);
@@ -506,6 +790,7 @@ public final class VerifyGaugeLayout {
         check(GaugeSignals.read(1, t1) == 85, "gearbox shown");
         check(GaugeSignals.read(1, t1 + 6000) == 85, "gearbox held through a 6 s gap");
         check(GaugeSignals.read(1, t1 + 31000) == -1, "gearbox hidden after 30 s without data");
+        GaugeSignals.update(1, 85, 1);
         GaugeSignals.update(1, 255, 1);
         check(GaugeSignals.read(1, System.currentTimeMillis() + 1000) == 85, "single out-of-range gearbox sample ignored");
         check(GaugeSignals.read(1, System.currentTimeMillis() + 3500) == -1, "gearbox hidden after 3 s of invalid data");
@@ -526,19 +811,23 @@ public final class VerifyGaugeLayout {
         long t3 = System.currentTimeMillis();
         BatteryState.availability(true);
         BatteryState.value(14.3f, 1, t3);
+        check(Gauge.BATTERY.reading(t3 - 1) == 1430, "a sample newer than the frame remains valid");
         check(BatteryState.hundredths(t3 + 1000) == 1430, "battery shown before the clock change");
         check(BatteryState.hundredths(t3 - 60000) == -1, "battery hidden when the clock is behind the last sample");
         check(BatteryState.hundredths(t3 - 1) == -1, "battery hidden 1 ms behind the last sample");
+        check(BatteryState.hundredths(t3 + 1) == -1, "clock catch-up cannot revive the battery sample");
         BatteryState.value(14.2f, 1, t3 - 60000);
         check(BatteryState.hundredths(t3 - 59000) == 1420, "battery back after a valid sample on the new clock");
         BatteryState.value(Float.NaN, 0, t3 - 58000);
         check(BatteryState.hundredths(t3 - 58500) == -1, "invalid period started after the current time: hidden");
+        check(BatteryState.hundredths(t3 - 57900) == -1, "clock catch-up cannot reopen the invalid grace period");
         BatteryState.value(14.1f, 1, t3 - 58400);
         check(BatteryState.hundredths(t3 - 58300) == 1410, "battery back after a valid sample");
         GaugeSignals.availability(1, new CarViewOption(2, 0), 1);
         GaugeSignals.update(1, 87, 1);
         long t4 = System.currentTimeMillis();
         check(GaugeSignals.read(1, t4 - 60000) == -1, "gearbox hidden when the clock is behind the last sample");
+        check(GaugeSignals.read(1, t4 + 1) == -1, "clock catch-up cannot revive the gearbox sample");
         GaugeSignals.update(1, 88, 1);
         check(GaugeSignals.read(1, System.currentTimeMillis()) == 88, "gearbox back after a valid sample");
         System.out.println("Signal hold verified.");
@@ -661,12 +950,11 @@ public final class VerifyGaugeLayout {
 
     private static final Color UNLIT = new Color(0xff242424);
 
-    // A 254 x 254 Sport tube of a skin whose digit font is not VWThesis_MIB and whose stock value
-    // and "888" labels are still empty when the clones are styled: they fill in later. All four
-    // added readings must keep the stock size (30) as long as they fit, before and after.
+    // Amundsen's 254 x 254 Sport tube starts with empty stock labels. When they fill in,
+    // the readings keep the stock size and RPM switches to unpadded seven-segment digits.
     private static void checkStockLabelsFillLater() {
         int size = 254;
-        FontAttribs digits = new FontAttribs("SkinDigits.ttf", 30);
+        FontAttribs digits = new FontAttribs("SkodaProScreen-Regular_Switched.ttf", 30);
         ListItem oilList = list("ListItem_OilTemp", size);
         Instruments oilGauge = gaugeWidget("Instruments_OilTemp", size);
         TextArea oilValue = text("TextArea_Value", 86, 108, 128, 74, digits);
@@ -680,7 +968,7 @@ public final class VerifyGaugeLayout {
 
         Gauge[] specs = {Gauge.BATTERY, Gauge.RPM, Gauge.GEARBOX, Gauge.TORQUE};
         int[] readings = {1210, 850, 18, 45};
-        String[] segmentTexts = {"12.10", "0850", "018", "045"};
+        String[] segmentTexts = {"12.10", "850", "018", "045"};
         TextArea[] values = new TextArea[specs.length];
         TextArea[] backgrounds = new TextArea[specs.length];
         for (int g = 0; g < specs.length; g++) {
@@ -720,6 +1008,10 @@ public final class VerifyGaugeLayout {
             check(backgrounds[g].get_font().getSize() == 30, where + "background at the value size");
             check(backgrounds[g].get_text().equals(SevenSegment.background(shown)), where + "unlit background");
         }
+        check(GaugePresentation.text(Gauge.RPM, 0, false, values[1], true, now).equals(seg("0"))
+                && backgrounds[1].get_text().equals(seg("8")), "Amundsen zero RPM uses one digit and one background segment");
+        check(GaugePresentation.text(Gauge.RPM, -1, false, values[1], true, now).equals(seg("----")),
+                "Amundsen keeps the missing RPM indication");
         System.out.println("Stock labels that fill in after setup: all readings at the stock size.");
     }
 
@@ -879,22 +1171,22 @@ public final class VerifyGaugeLayout {
     }
 
     private static void paintTorque(CloneData data) throws Exception {
-        Constructor<BatteryUI> ctor = BatteryUI.class.getDeclaredConstructor(
-                AbstractViewHandler.class, boolean.class, boolean.class);
+        Constructor<BuiltinInstrument> ctor = BuiltinInstrument.class.getDeclaredConstructor(Gauge.class);
         ctor.setAccessible(true);
-        BatteryUI owner = ctor.newInstance(null, false, false);
-        Class<?> type = Class.forName("hmi.battery.BatteryUI$Slot");
-        Constructor<?> slotCtor = type.getDeclaredConstructor(BatteryUI.class, FlowList.class, ListItemModel.class, int.class);
-        slotCtor.setAccessible(true);
-        FlowList flow = new FlowList();
-        Object slot = slotCtor.newInstance(owner, flow, null, 0);
-        Field owned = type.getDeclaredField("owned");
-        owned.setAccessible(true);
-        ((Vector) owned.get(slot)).addElement(data);
+        BuiltinInstrument instrument = ctor.newInstance(Gauge.TORQUE);
         GaugeSignals.availability(2, new CarViewOption(2, 0), 1);
         GaugeSignals.update(2, 212, 1);
-        Method paint = type.getDeclaredMethod("paint", CloneData.class, long.class);
-        paint.setAccessible(true);
-        paint.invoke(slot, data, System.currentTimeMillis());
+        Method paint = accessibleMethod(BuiltinInstrument.class, "paint", CloneData.class,
+                AbstractViewHandler.class, boolean.class, long.class);
+        paint.invoke(instrument, data, null, false, System.currentTimeMillis());
+    }
+
+    private static void checkReadingHold() {
+        ReadingHold hold = new ReadingHold();
+        check(hold.value(0, 0, 15100, 15100) == 0, "valid zero is a reading");
+        check(hold.value(1, 8, 15200, 15200) == 8, "independent field");
+        check(hold.value(0, 2, 15050, 15300) == 0, "older sample ignored");
+        check(hold.missing(1, 15300) == 8, "one field does not overwrite another");
+        check(Double.isNaN(hold.missing(0, 9000)), "clock rollback clears the hold");
     }
 }

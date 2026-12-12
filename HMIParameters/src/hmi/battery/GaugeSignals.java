@@ -34,4 +34,8 @@ public final class GaugeSignals {
     static synchronized int read(int index, long now) {
         return holds[index].fresh(now) ? values[index] : -1;
     }
+
+    static synchronized int readForDisplay(int index, long frameTime) {
+        return read(index, Math.max(frameTime, System.currentTimeMillis()));
+    }
 }
