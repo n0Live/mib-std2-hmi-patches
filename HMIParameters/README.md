@@ -2,6 +2,8 @@
 
 Adds gauges to the MIB2 STD2 Sport and Off-road screens.
 
+![Sport screen with engine speed, torque, and battery voltage](../docs/screenshots/Sport.png)
+
 | Gauge | Screen | Scale |
 | --- | --- | --- |
 | Battery voltage | Sport and Off-road | 8–16 V |

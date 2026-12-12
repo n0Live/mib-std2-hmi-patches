@@ -8,6 +8,12 @@
 | [QiChargeIcon](QiChargeIcon/) | Restores the wireless charging icon in the HMI status bar on vehicles coded for a Qi charger. |
 | [AWDOffroad](AWDOffroad/) | Adds wheel speeds, the AWD clutch command, and a horizon with calculated grade and roll to both Off-road screens. The embedded J5 receiver starts automatically. |
 
+## Screenshots
+
+| Off-road with AWDOffroad | Sport with HMIParameters |
+| --- | --- |
+| ![Off-road screen with wheel speeds, clutch command, and artificial horizon](docs/screenshots/Offroad.png) | ![Sport screen with engine speed, torque, and battery voltage](docs/screenshots/Sport.png) |
+
 ## Build with Docker
 
 Place the firmware's `MIBHMI.jxe` or a correctly converted `MIBHMI.jar` in `research/firmware/`, or pass the firmware path to the build. The project root is also searched for firmware. The menu builds an individual patch or all five.

@@ -5,6 +5,8 @@ Adds two gauges to the Off-road screen, accessible from both the main menu and D
 - The wheels and clutch gauge displays individual wheel speeds in the selected units. The front wheels turn on screen with the factory steering angle reading. A wheel speed turns red when its difference from the ESP vehicle speed reaches the greater of 2 km/h or 20% of the ESP speed. The center shows the nominal clutch command as a percentage.
 - The artificial horizon displays longitudinal grade in percent and lateral roll in degrees. The white horizon line moves smoothly. The factory grade signal is supplemented by an estimate based on ESP speed and acceleration. At a standstill, the grade estimate uses longitudinal acceleration. The roll estimate subtracts cornering acceleration from lateral acceleration. Each axis holds its last valid reading independently. Held values turn gray after five seconds and display a dash after one minute.
 
+![Off-road screen with wheel speeds, clutch command, and artificial horizon](../docs/screenshots/Offroad.png)
+
 ## Installation
 
 Use `MIBStd2HMIPatches.jar` or install `HMIParameters.jar` and `AWDOffroad.jar` from the same build. The combined `MIBStd2HMIPatches.jar` contains all five patches.
