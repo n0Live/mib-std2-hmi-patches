@@ -16,9 +16,9 @@
 
 ## Build with Docker
 
-Place the firmware's `MIBHMI.jxe` or a correctly converted `MIBHMI.jar` in `research/firmware/`, or pass the firmware path to the build. The project root is also searched for firmware. The menu builds an individual patch or all five.
+Pass the path to the firmware's `MIBHMI.jxe` or a correctly converted `MIBHMI.jar`, or place it in the project root or `research/firmware/`. Without an explicit path, the build checks the project root first and then `research/firmware/`. In each location, it checks for the JAR before the JXE. The menu builds an individual patch or all five.
 
-On Windows, run in PowerShell:
+On Windows, open `build.bat` or run the commands below in PowerShell. The launcher starts Docker Desktop and waits for its engine. If Docker is missing, it offers to install Docker Desktop through WinGet or to open the download page if WinGet is unavailable.
 
 ```powershell
 .\build.ps1
