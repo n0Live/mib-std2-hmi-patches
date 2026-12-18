@@ -27,8 +27,8 @@ public final class PatchWheelHeatMemory implements Opcodes {
     public static void main(String[] args) throws Exception {
         Path classes = Paths.get(args[1]);
         try (JarFile input = new JarFile(args[0])) {
-            patch(input, classes, CLIMATE, 3);
-            patch(input, classes, PROFILE, 7);
+            patch(input, classes, CLIMATE, 4);
+            patch(input, classes, PROFILE, 6);
         }
     }
 
@@ -94,12 +94,6 @@ public final class PatchWheelHeatMemory implements Opcodes {
                         super.visitVarInsn(ALOAD, 0);
                         super.visitFieldInsn(GETFIELD, PROFILE, "currentUserControl", "I");
                         callMemory("profileAck", "(IZI)V");
-                    } else if (name.equals("dsiCarComfortUpdateDoorLockingUserProfileControlProcessing")
-                            && descriptor.equals("(ZIZI)V")) {
-                        super.visitVarInsn(ILOAD, 2);
-                        super.visitVarInsn(ILOAD, 3);
-                        super.visitVarInsn(ILOAD, 4);
-                        callMemory("profileProcessing", "(IZI)V");
                     }
                 }
 
@@ -112,6 +106,9 @@ public final class PatchWheelHeatMemory implements Opcodes {
                         super.visitVarInsn(ALOAD, 1);
                         super.visitVarInsn(ILOAD, 2);
                         callMemory("heaterUpdate", "(L" + CLIMATE + ";" + HEATER + "I)V");
+                    } else if (opcode == RETURN && owner.equals(CLIMATE)
+                            && name.equals("evaluateClimateServiceAvailable") && descriptor.equals("(I)V")) {
+                        callMemory("climateAvailabilityChanged", "()V");
                     }
                     super.visitInsn(opcode);
                 }

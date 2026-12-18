@@ -15,7 +15,12 @@ import java.util.Queue;
 
 import de.vw.mib.asl.ASLPropertyManager;
 import de.vw.mib.asl.api.system.factoryreset.FactoryResetCallback;
+import de.vw.mib.asl.framework.api.persistence2.GlobalProfileChangeListener;
+import de.vw.mib.asl.framework.api.persistence2.startup.PersistenceStartupService;
 import de.vw.mib.asl.framework.internal.framework.ServiceManager;
+import de.vw.mib.asl.framework.internal.persistence.internal.persistence2.PersistableService;
+import de.vw.mib.asl.framework.internal.persistence.internal.servicesprovider.PersistenceServices;
+import de.vw.mib.asl.framework.internal.persistence.internal.servicesprovider.PersistenceServicesProvider;
 import de.vw.mib.asl.internal.car.climate.ClimateMainController;
 import de.vw.mib.asl.internal.car.climate.ClimateTargetServices;
 import de.vw.mib.asl.internal.car.personal.ASLTargetPersonalisation;
@@ -41,10 +46,29 @@ public final class VerifyWheelHeatMemory {
     private final ClimateMainController climate;
     private final ASLTargetPersonalisation profile;
     private final Path store;
+    private GlobalProfileChangeListener profileListener;
+    private int hmiProfile = A;
+    private boolean initialProfileSet = true;
 
     private VerifyWheelHeatMemory(Unsafe unsafe, Path directory) throws Exception {
         store = directory.resolve("wheel-heat.properties");
         System.setProperty("hmi.wheelheat.memory.path", store.toString());
+        PersistableService persistence = proxy(PersistableService.class, (obj, method, args) -> {
+            switch (method.getName()) {
+                case "getActiveProfile": return (byte) hmiProfile;
+                case "isProfileSwitchOngoing": return false;
+                case "addGlobalProfileChangeListener":
+                    check(profileListener == null && (Integer) args[1] == GlobalProfileChangeListener.LISTENER_TYPE__COMMON,
+                            "Expected one listener for regular and startup profile changes");
+                    profileListener = (GlobalProfileChangeListener) args[0];
+                    return null;
+                default: throw new AssertionError(method);
+            }
+        });
+        PersistenceStartupService startup = proxy(PersistenceStartupService.class,
+                (obj, method, args) -> initialProfileSet);
+        PersistenceServicesProvider.setPersistenceServices(proxy(PersistenceServices.class,
+                (obj, method, args) -> method.getName().equals("getPersistableService") ? persistence : startup));
         ServiceManager.aslPropertyManager = proxy(ASLPropertyManager.class, (obj, method, args) -> null);
         ServiceManager.aslThreadSwitch = proxy(ThreadSwitchingTarget.class, (obj, method, args) -> {
             check(method.getName().equals("enqueue"), method.toString());
@@ -98,9 +122,12 @@ public final class VerifyWheelHeatMemory {
                 verifyCorruptStore(directory);
                 System.out.println("Verified per-profile DSI confirmation, two-way restore, disk reload, "
                         + "failed operations, profile copy, and both reset paths");
-            } else {
+            } else if ("offline".equals(args[0])) {
                 new VerifyWheelHeatMemory(unsafe, directory.resolve("late-storage")).verifyOffline();
                 System.out.println("Verified restore without storage and reconciliation after storage returns");
+            } else {
+                new VerifyWheelHeatMemory(unsafe, directory).verifyStartup("startup-same".equals(args[0]));
+                System.out.println("Verified startup profile confirmation and cluster/key switches without Comfort acknowledgment");
             }
         } finally {
             try (java.util.stream.Stream<Path> files = Files.walk(directory)) {
@@ -132,7 +159,7 @@ public final class VerifyWheelHeatMemory {
         assertRestored(1);
         update(1);
 
-        active(4);
+        externalSwitch(4);
         requestCopy(B);
         profile.dsiCarComfortAcknowledgeDoorLockingUserProfileControl(B, true);
         commands.clear();
@@ -196,6 +223,8 @@ public final class VerifyWheelHeatMemory {
         profile.dsiCarComfortUpdateDoorLockingUserProfileControlProcessing(true, 4, false, 0);
         check(aslQueue.isEmpty(), "Processing still active or invalid");
         finishProcessing();
+        check(aslQueue.isEmpty(), "Comfort completion alone must not restore a profile");
+        completeProfile(A);
         check(aslQueue.size() == 1, "Expected exactly one queued restore");
         runQueued();
         assertRestored(1);
@@ -218,6 +247,10 @@ public final class VerifyWheelHeatMemory {
         profile.dsiCarComfortAcknowledgeDoorLockingUserProfileControl(A, false);
         finishProcessing();
         check(aslQueue.isEmpty() && commands.isEmpty(), "Rejected switch generated a command");
+        externalSwitch(A);
+        runQueued();
+        assertRestored(1);
+        update(1);
 
         requestReset("resetDriver", 2);
         checkSaved(A, "1");
@@ -252,11 +285,13 @@ public final class VerifyWheelHeatMemory {
     }
 
     private void verifyCopy() throws Exception {
-        active(A);
+        externalSwitch(A);
         select(1);
-        active(B);
+        externalSwitch(B);
         select(2);
-        active(A);
+        update(1);
+        externalSwitch(A);
+        runQueued();
         commands.clear();
 
         requestCopy(B);
@@ -270,7 +305,7 @@ public final class VerifyWheelHeatMemory {
         checkSaved(4, null);
 
         requestCopy(B);
-        active(4);
+        externalSwitch(4);
         profile.dsiCarComfortAcknowledgeDoorLockingUserProfileControl(B, true);
         checkSaved(A, "1");
         checkReload(B, 1);
@@ -282,11 +317,12 @@ public final class VerifyWheelHeatMemory {
 
         switchRequest(B);
         active(B);
+        update(3);
         finishSwitch(B);
         runQueued();
         assertRestored(1);
 
-        active(4);
+        externalSwitch(4);
         commands.clear();
         requestCopy(B);
         checkSaved(B, "1");
@@ -298,6 +334,60 @@ public final class VerifyWheelHeatMemory {
         active(B);
         finishSwitch(B);
         check(aslQueue.isEmpty() && commands.isEmpty(), "Cleared profile restored a level");
+    }
+
+    private void verifyStartup(boolean initialProfileMatchesKey) throws Exception {
+        Properties saved = new Properties();
+        saved.setProperty("1", "1");
+        saved.setProperty("3", "2");
+        try (OutputStream output = Files.newOutputStream(store)) {
+            saved.store(output, null);
+        }
+        initialProfileSet = false;
+        active(B);
+        update(3);
+        check(aslQueue.isEmpty(), "An unconfirmed startup profile generated a restore");
+        initialProfileSet = true;
+        update(3);
+        check(aslQueue.isEmpty(), "The saved HMI profile did not match the key's active user");
+
+        set(climate, ClimateMainController.class, "isClimateServiceAvailable", false);
+        if (initialProfileMatchesKey) {
+            hmiProfile = B;
+            update(3);
+        } else {
+            completeProfile(B);
+        }
+        check(aslQueue.isEmpty(), "Restore was queued before climate became available");
+        Method availability = ClimateMainController.class.getDeclaredMethod("evaluateClimateServiceAvailable", int.class);
+        availability.setAccessible(true);
+        availability.invoke(climate, 2);
+        runQueued();
+        assertRestored(2);
+        update(2);
+
+        commands.clear();
+        profileListener.onProfileChangeStarted();
+        update(3);
+        active(A);
+        check(aslQueue.isEmpty(), "Restore was queued while the cluster switch was running");
+        hmiProfile = A;
+        profileListener.onProfileChangeCompleted();
+        runQueued();
+        assertRestored(1);
+        checkSaved(A, "1");
+        checkSaved(B, "2");
+    }
+
+    private void externalSwitch(int reference) {
+        active(reference);
+        completeProfile(reference);
+    }
+
+    private void completeProfile(int reference) {
+        profileListener.onProfileChangeStarted();
+        hmiProfile = reference;
+        profileListener.onProfileChangeCompleted();
     }
 
     private void requestCopy(int destination) throws Exception {
@@ -334,6 +424,7 @@ public final class VerifyWheelHeatMemory {
     private void finishSwitch(int reference) {
         profile.dsiCarComfortAcknowledgeDoorLockingUserProfileControl(reference, true);
         finishProcessing();
+        completeProfile(reference);
     }
 
     private void finishProcessing() {

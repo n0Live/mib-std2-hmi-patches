@@ -180,7 +180,7 @@ def verify_wheel_jar(jar, firmware, work):
         "javac", "-encoding", "UTF-8", "-XDignore.symbol.file", "-cp", classpath,
         "-d", tests, ROOT / "WheelHeatMemory" / "tests" / "VerifyWheelHeatMemory.java",
     )
-    for args in ((), ("offline",)):
+    for args in ((), ("offline",), ("startup",), ("startup-same",)):
         run_jar_check("-Xverify:all", f"-Xbootclasspath/p:{classpath}",
                       "-cp", tests, "VerifyWheelHeatMemory", *args)
     print(f"{jar.name}: WheelHeatMemory checks passed", flush=True)

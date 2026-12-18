@@ -1,12 +1,17 @@
 package hmi.wheelheat;
 
+import de.vw.mib.asl.framework.api.persistence2.GlobalProfileChangeListener;
+import de.vw.mib.asl.framework.api.persistence2.startup.PersistenceStartupService;
 import de.vw.mib.asl.framework.internal.framework.ServiceManager;
+import de.vw.mib.asl.framework.internal.persistence.internal.persistence2.PersistableService;
+import de.vw.mib.asl.framework.internal.persistence.internal.servicesprovider.PersistenceServices;
+import de.vw.mib.asl.framework.internal.persistence.internal.servicesprovider.PersistenceServicesProvider;
 import de.vw.mib.asl.internal.car.climate.ClimateMainController;
 import de.vw.mib.genericevents.ThreadSwitchingTarget;
 import org.dsi.ifc.caraircondition.AirconSteeringWheelHeater;
 import org.dsi.ifc.carcomfort.DSICarComfort;
 
-public final class WheelHeatMemory implements Runnable {
+public final class WheelHeatMemory implements Runnable, GlobalProfileChangeListener {
     private static final int VALID = 1;
     private static final int RESET_ALL = DSICarComfort.USERPROFILECONTROL_SETDEFAULT_ALL;
     private static final int RESET_ACTIVE = DSICarComfort.USERPROFILECONTROL_SETDEFAULT_ACTIVE;
@@ -16,15 +21,17 @@ public final class WheelHeatMemory implements Runnable {
     private static final int RESTORE_TIMEOUT = 5000;
     private static final int MANUAL_TIMEOUT = 2000;
     private static final WheelHeatStore STORE = new WheelHeatStore();
-    private static final Runnable RESTORE = new WheelHeatMemory();
+    private static final WheelHeatMemory INSTANCE = new WheelHeatMemory();
 
+    private static PersistableService profiles;
+    private static int reportedProfile;
+    private static boolean profileChanging;
+    private static boolean profileListenerFailureLogged;
     private static int activeProfile;
     private static int operation;
     private static int operationProfile;
     private static int copySourceProfile;
     private static long operationDeadline;
-    private static boolean switchAcknowledged;
-    private static boolean switchFinished;
 
     private static int manualProfile;
     private static int manualStep;
@@ -49,8 +56,6 @@ public final class WheelHeatMemory implements Runnable {
             copySourceProfile = activeProfile;
         }
         operationDeadline = System.currentTimeMillis() + OPERATION_TIMEOUT;
-        switchAcknowledged = false;
-        switchFinished = false;
         manualProfile = 0;
         restoreProfile = 0;
         STORE.flush();
@@ -58,15 +63,8 @@ public final class WheelHeatMemory implements Runnable {
 
     public static synchronized void activeUser(int profile, int validity) {
         expire();
-        if (validity != VALID) {
-            return;
-        }
-        if (activeProfile != profile) {
-            activeProfile = profile;
-            manualProfile = 0;
-            restoreProfile = 0;
-        }
-        completeSwitch();
+        reportedProfile = validity == VALID ? profile : 0;
+        observeProfiles();
     }
 
     public static synchronized void profileAck(int target, boolean success, int control) {
@@ -75,14 +73,7 @@ public final class WheelHeatMemory implements Runnable {
             return;
         }
         if (control == SWITCH) {
-            if (target == operationProfile) {
-                if (success) {
-                    switchAcknowledged = true;
-                    completeSwitch();
-                } else {
-                    operation = 0;
-                }
-            }
+            if (!success && target == operationProfile) operation = 0;
             return;
         }
         if (control == COPY) {
@@ -97,27 +88,61 @@ public final class WheelHeatMemory implements Runnable {
             STORE.reset(operationProfileForReset(control));
         }
         operation = 0;
+        queueRestore();
     }
 
     private static int operationProfileForReset(int control) {
         return control == RESET_ALL ? 0 : operationProfile;
     }
 
-    public static synchronized void profileProcessing(int control, boolean processing, int validity) {
-        expire();
-        if (operation == SWITCH && control == SWITCH && !processing && validity == VALID) {
-            switchFinished = true;
-            completeSwitch();
+    private static void observeProfiles() {
+        try {
+            PersistenceServices services = PersistenceServicesProvider.getPersistenceServices();
+            if (profiles == null) {
+                PersistableService service = services.getPersistableService();
+                if (service == null) return;
+                service.addGlobalProfileChangeListener(INSTANCE, LISTENER_TYPE__COMMON);
+                profiles = service;
+                profileChanging = service.isProfileSwitchOngoing();
+            }
+            if (activeProfile == 0 && !profileChanging && operation == 0 && reportedProfile > 0) {
+                PersistenceStartupService startup = services.getPersistenceStartupService();
+                // The saved startup profile can precede the profile selected by the key.
+                if (startup != null && startup.isInitialStartupProfileSet()
+                        && profiles.getActiveProfile() == reportedProfile) {
+                    activeProfile = reportedProfile;
+                    scheduleRestore();
+                }
+            }
+        } catch (RuntimeException e) {
+            if (!profileListenerFailureLogged) {
+                profileListenerFailureLogged = true;
+                WheelHeatStore.log("PROFILE_LISTENER_FAILED " + e);
+            }
         }
     }
 
-    private static void completeSwitch() {
-        if (operation != SWITCH || !switchAcknowledged || !switchFinished
-                || activeProfile <= 0 || activeProfile != operationProfile) {
-            return;
+    public void onProfileChangeStarted() {
+        synchronized (WheelHeatMemory.class) {
+            profileChanging = true;
+            manualProfile = 0;
+            restoreProfile = 0;
         }
-        operation = 0;
-        if (STORE.stepFor(activeProfile) != 0) {
+    }
+
+    public void onProfileChangeCompleted() {
+        synchronized (WheelHeatMemory.class) {
+            profileChanging = false;
+            if (operation == SWITCH) operation = 0;
+            manualProfile = 0;
+            activeProfile = profiles.getActiveProfile();
+            scheduleRestore();
+        }
+    }
+
+    private static void scheduleRestore() {
+        restoreProfile = 0;
+        if (activeProfile > 0 && STORE.stepFor(activeProfile) != 0) {
             restoreProfile = activeProfile;
             restoreDeadline = System.currentTimeMillis() + RESTORE_TIMEOUT;
             queueRestore();
@@ -126,7 +151,7 @@ public final class WheelHeatMemory implements Runnable {
 
     public static synchronized void manualRequest(AirconSteeringWheelHeater request) {
         expire();
-        if (!restoring && activeProfile > 0 && operation == 0 && validStep(request)) {
+        if (!restoring && !profileChanging && activeProfile > 0 && operation == 0 && validStep(request)) {
             restoreProfile = 0;
             manualProfile = activeProfile;
             manualStep = request.heatingStep;
@@ -140,12 +165,18 @@ public final class WheelHeatMemory implements Runnable {
         expire();
         climate = controller;
         heaterValid = validity == VALID && validStep(value);
+        observeProfiles();
         if (heaterValid && manualProfile > 0 && manualProfile == activeProfile
                 && value.heatingStep == manualStep && value.heating == manualHeating) {
             int profile = manualProfile;
             manualProfile = 0;
             STORE.save(profile, manualStep);
         }
+        queueRestore();
+    }
+
+    public static synchronized void climateAvailabilityChanged() {
+        expire();
         queueRestore();
     }
 
@@ -168,10 +199,11 @@ public final class WheelHeatMemory implements Runnable {
 
     private static void queueRestore() {
         ThreadSwitchingTarget thread = ServiceManager.aslThreadSwitch;
-        if (restoreProfile > 0 && heaterValid && !queued && thread != null) {
+        if (restoreProfile > 0 && operation == 0 && !profileChanging && heaterValid
+                && climate.isClimateServiceAvailable() && !queued && thread != null) {
             queued = true;
             try {
-                thread.enqueue(RESTORE);
+                thread.enqueue(INSTANCE);
             } catch (RuntimeException e) {
                 queued = false;
                 WheelHeatStore.log("QUEUE_FAILED " + e);
@@ -186,7 +218,7 @@ public final class WheelHeatMemory implements Runnable {
     private static synchronized void restore() {
         queued = false;
         expire();
-        if (restoreProfile <= 0 || restoreProfile != activeProfile || operation != 0
+        if (restoreProfile <= 0 || restoreProfile != activeProfile || operation != 0 || profileChanging
                 || !heaterValid || !climate.isClimateServiceAvailable()) {
             return;
         }
