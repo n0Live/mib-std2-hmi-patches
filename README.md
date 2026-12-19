@@ -60,9 +60,9 @@ In PowerShell, you can also specify the tool locations directly:
 
 ## Firmware compatibility and output
 
-These patches target the reference MST2 firmware. The build checks the JXE checksum or the JAR contents before compiling. It converts JXE input with the corrected [jxe2jar converter](tools/jxe2jar/NOTICE.md) from mib-std2-kombibridge. Existing JAR input must already contain correctly converted constants.
+These patches target the reference MST2 firmware. Each selected patch runs its own compatibility checks against the supplied firmware. The build converts JXE input with the corrected [jxe2jar converter](tools/jxe2jar/NOTICE.md) from mib-std2-kombibridge. Existing JAR input must already contain correctly converted constants.
 
-On the first JXE build, the console shows progress as the converter processes the firmware. The build caches the verified JAR in `.cache/firmware/` and reuses it for the same JXE and converter. Git ignores the build cache and local `research/` folder.
+On the first JXE build, the console shows progress as the converter processes the firmware. The build checks the converted JAR for archive integrity and duplicate entries, then caches it in `.cache/firmware/` for the same JXE and converter. Git ignores the build cache and local `research/` folder.
 
 The build checks for duplicate classes and resources, Java 1.3 class files (version 47.0), and archive integrity. All five patches run host checks with JVM verification enabled.
 

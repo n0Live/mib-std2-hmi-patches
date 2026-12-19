@@ -26,12 +26,6 @@ PROJECTS = {
     "qi-charge": "QiChargeIcon",
     "awd": "AWDOffroad",
 }
-SUPPORTED_JXE_SHA256 = "19b8d29b9bdd650ae02dbd077a749dea3bc355deea887c0e4fc8c216895aa63d"
-SUPPORTED_JAR_CONTENT = {
-    "8fefa1624aae4e17ada1819bc859e2e884e342024c2ac5aef4f8f6659850bec8",  # Reference JAR
-    "126c3fcc9b56cc6f72d8f27675c988fe79963cb05902ae115e3e8e01db4a8af3",  # jxe2jar output
-    "5eebe0669f2a883a700cdc672f56059725ae49a6b685195baaf75a3d4e06f5ad",  # P0480T JAR
-}
 CONVERTER = TOOLS / "jxe2jar" / "jxe2jar.py"
 WHEEL_CLASSES = {
     "de/vw/mib/asl/internal/car/climate/ClimateMainController.class",
@@ -242,25 +236,14 @@ def hash_stream(stream):
     return digest
 
 
-def jar_content_hash(path):
-    digest = hashlib.sha256()
-    with ZipFile(path) as jar:
-        names = sorted(entry.filename for entry in jar.infolist() if not entry.is_dir())
+def validate_firmware_jar(firmware):
+    with ZipFile(firmware) as jar:
+        names = [entry.filename for entry in jar.infolist() if not entry.is_dir()]
         if len(names) != len(set(names)):
             raise ValueError("MIBHMI.jar contains duplicate entries")
-        for name in names:
-            encoded_name = name.encode("utf-8")
-            digest.update(len(encoded_name).to_bytes(4, "big"))
-            digest.update(encoded_name)
-            with jar.open(name) as stream:
-                digest.update(hash_stream(stream).digest())
-    return digest.hexdigest()
-
-
-def validate_firmware_jar(firmware):
-    fingerprint = jar_content_hash(firmware)
-    if fingerprint not in SUPPORTED_JAR_CONTENT:
-        raise ValueError(f"MIBHMI.jar contents do not match the supported firmware ({fingerprint})")
+        bad_entry = jar.testzip()
+        if bad_entry is not None:
+            raise ValueError(f"MIBHMI.jar contains a corrupt entry: {bad_entry}")
 
 
 def prepare_firmware(firmware, work, cache):
@@ -268,11 +251,9 @@ def prepare_firmware(firmware, work, cache):
         validate_firmware_jar(firmware)
         return firmware
 
-    print("Checking MIBHMI.jxe checksum", flush=True)
+    # The hash only identifies the conversion cache for this JXE and converter.
     with firmware.open("rb") as stream:
         source_digest = hash_stream(stream).digest()
-    if source_digest.hex() != SUPPORTED_JXE_SHA256:
-        raise ValueError("MIBHMI.jxe does not match the supported firmware")
 
     cache_key = hashlib.sha256(source_digest)
     for source in sorted(CONVERTER.parent.glob("*.py")):
